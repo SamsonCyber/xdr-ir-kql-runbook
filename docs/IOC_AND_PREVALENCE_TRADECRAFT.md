@@ -119,7 +119,7 @@ Decision table:
 
 Escalation rule: a block requires a stronger evidence chain than an alert. If the same signal can be produced by a vendor agent, scanner, or shared host, it is not a block candidate.
 
-## 5. Placeholder Indicators and `let` Sets
+## 5. Placeholder Indicators and Inline IOC Lists
 
 The lookup queries in file 15 ship with safe placeholders so the file is valid and never blocks or matches real infrastructure.
 
@@ -137,22 +137,23 @@ Placeholder rules:
 2. Other documentation ranges are 192.0.2.0/24 and 198.51.100.0/24. Use them for examples in tickets and reports.
 3. Never commit real customer or internal indicators into templates. Keep them in the tenant watchlist or the incident record.
 
-How the `let` sets work in queries 15.12, 15.13, 15.14, and 15.16:
+How inline lookups work in queries 15.12, 15.13, 15.14, and 15.16:
 
 ```kql
-let ioc_sha256 = dynamic(["0000000000000000000000000000000000000000000000000000000000000000"]);
-let ioc_ipv4 = dynamic(["203.0.113.10"]);
+DeviceProcessEvents
+| where Timestamp >= ago(7d)
+| where SHA256 in~ ("0000000000000000000000000000000000000000000000000000000000000000")
 ```
 
 Usage rules:
 
-1. Declare the sets once at the top of the query, above the table expression, and use them in every table you sweep so the list has one source of truth.
+1. The runbook avoids `let` declarations. Keep each indicator list literal inside the query that uses it, with one reviewed source list for that query.
 2. Use `in~` for hashes, URLs, and lists of strings. The case-insensitive form protects you from mixed-case hex or host names.
 3. Use `in` for IP lists. IP text in Defender XDR is normalized, but keep the values lowercase-free of spaces and brackets.
-4. Domain matching in 15.13 and 15.14 uses a generated regex that matches the domain and its subdomains on a label boundary, not a bare substring. If you extend the list with names that contain regex metacharacters, escape them or build the list with literal `endswith` checks instead.
+4. Domain matching in 15.13 and 15.14 uses a literal regex that matches the domain and its subdomains on a label boundary, not a bare substring. If you extend a domain list, edit the regex or use explicit `endswith` checks in the same query.
 5. Set size. In-query lists are for small, reviewed sets. Large or frequently updated lists belong in a tenant watchlist or the Defender portal indicator list, per `intel/README.md`.
 6. Keep the action comment with the set. A set is only a lookup. It does not block anything by itself.
-7. When you remove an indicator, remove it from every query that declares the same set. Duplicated lists drift.
+7. When you update an indicator, update every query in file 15 that carries the same inline list. Duplicated lists drift if they are edited in only one query.
 
 ## 6. Common Query Mistakes
 
@@ -165,7 +166,7 @@ Usage rules:
 | Find a path | `FolderPath has "C:\\Windows\\Temp"` | `FolderPath contains @"C:\Windows\Temp"` |
 | Find a domain in a URL | `RemoteUrl has "evil.example"` | `RemoteUrl contains "evil.example"` or the boundary regex in 15.13 |
 | Find a command-line flag | `ProcessCommandLine has "-enc"` | `ProcessCommandLine contains "-enc"` |
-| Match a known list of exact values | `RemoteIP has_any (ioc_ipv4)` | `RemoteIP in (ioc_ipv4)` |
+| Match a known list of exact values | `RemoteIP has_any ("203.0.113.10")` | `RemoteIP in ("203.0.113.10")` |
 
 Borderline cases: `has_any` on clean alphanumeric tokens is fine, and the authoring standard allows it. For anything with a dot, slash, colon, or dash, use `contains`, `in~`, or `matches regex`.
 

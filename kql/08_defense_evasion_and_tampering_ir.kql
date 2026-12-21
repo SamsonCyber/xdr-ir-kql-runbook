@@ -1,26 +1,40 @@
 // ============================================================================
+// Microsoft Defender XDR IR KQL Runbook
 // File: 08_defense_evasion_and_tampering_ir.kql
 // Domain: Defense evasion and security control tampering incident response
 // Purpose: Hunt Defender, ASR, firewall, logging, boot, driver, and service tampering.
+// Coverage: Defender preferences and exclusions; ASR rules; real-time protection; tamper protection; firewall state; security, backup, and EDR service stops; event log clearing and channel disable; audit policy; Defender command lines; PowerShell logging suppression; UAC and LSA or Credential Guard settings; vulnerable driver loads; boot configuration; security process termination; non-compliance posture; tampering timelines and rare-actor baselines.
+// Tables: DeviceImageLoadEvents, DeviceProcessEvents, DeviceRegistryEvents, DeviceTvmSecureConfigurationAssessment, DeviceTvmSecureConfigurationAssessmentKB
 // Design rules:
-//   - Microsoft Defender XDR Advanced Hunting schema only (schema/xdr_tables.json).
-//   - Every query filters Timestamp first; default window is ago(7d) or ago(30d).
-//   - CustomDetection-Ready queries use one table and no join, union, or evaluate.
-//   - Hunting-Only queries use joins, unions, or prevalence summaries.
+//   - Defender XDR Advanced Hunting tables only (schema/xdr_tables.json).
+//   - Every query filters Timestamp first with ago() or datetime().
+//   - One standalone query per block; two blank lines between queries.
+//   - Complex queries carry inline comments explaining stages and thresholds.
+//   - No containment actions or automatic response logic.
 // Classification summary: 23 CustomDetection-Ready, 3 Hunting-Only.
-// Tier summary: 26 queries across Tiers 1 to 4.
-// Telemetry note: DeviceEvents ActionType values vary by tenant and license.
-//   DeviceRegistryEvents records writes and deletes, not reads. Script block
-//   content is not exposed in Defender XDR device tables; pair these hunts with
-//   the PowerShell operational log and AMSI telemetry when available.
+// Tier summary: T1=13, T2=10, T3=2, T4=1.
+// Sections:
+//   1. Defender and ASR Tampering
+//   2. Firewall, Service, and Event Log Tampering
+//   3. Defender Tooling and PowerShell Logging Suppression
+//   4. UAC, Credential Guard, and Driver Load Tampering
+//   5. Boot Configuration and Security Process Termination
+//   6. Correlated Tampering Timelines and Baselines
 // ============================================================================
 
 
-// ----------------------------------------------------------------------------
+// ============================================================================
+// SECTION 1: Defender and ASR Tampering
+// Covers: 8.1, 8.2, 8.3, 8.4, 8.5, 8.6, 8.7
+// Focus: Detect Defender preference, exclusion, policy, real-time, ASR, and tamper protection changes.
+// ============================================================================
+
+
 // Query 8.1 [Tier 1]: Defender preference changes via PowerShell
 // Classification: CustomDetection-Ready
 // What it catches: PowerShell commands changing Defender preferences, exclusions, or scan features.
 // MITRE ATT&CK: T1562.001
+// Tuning: Exclude approved endpoint management scripts that call Defender cmdlets; review non-admin accounts and exclusion arguments.
 // ----------------------------------------------------------------------------
 DeviceProcessEvents
 | where Timestamp >= ago(7d)
@@ -31,10 +45,13 @@ DeviceProcessEvents
 
 
 // ----------------------------------------------------------------------------
+
+
 // Query 8.2 [Tier 1]: Defender exclusion registry writes
 // Classification: CustomDetection-Ready
 // What it catches: Registry writes under Windows Defender exclusion paths or processes.
 // MITRE ATT&CK: T1562.001
+// Tuning: Security and backup products sometimes add exclusions; baseline approved installers and review broad paths or process exclusions.
 // ----------------------------------------------------------------------------
 DeviceRegistryEvents
 | where Timestamp >= ago(7d)
@@ -44,10 +61,13 @@ DeviceRegistryEvents
 
 
 // ----------------------------------------------------------------------------
+
+
 // Query 8.3 [Tier 1]: Defender policy registry tampering
 // Classification: CustomDetection-Ready
 // What it catches: Registry writes to Defender disable, scan, cloud, and sample submission policy values.
 // MITRE ATT&CK: T1562.001
+// Tuning: Group Policy refreshes write policy keys; exclude approved domain controllers and management tools unless values disable protection.
 // ----------------------------------------------------------------------------
 DeviceRegistryEvents
 | where Timestamp >= ago(7d)
@@ -58,10 +78,13 @@ DeviceRegistryEvents
 
 
 // ----------------------------------------------------------------------------
+
+
 // Query 8.4 [Tier 1]: Real-time protection disabled via command line
 // Classification: CustomDetection-Ready
 // What it catches: Commands that set Defender real-time, IOAV, behavior, script, or first-seen protection to true or 1.
 // MITRE ATT&CK: T1562.001
+// Tuning: Endpoint managers may temporarily disable features; require change tickets and exclude approved automation accounts.
 // ----------------------------------------------------------------------------
 DeviceProcessEvents
 | where Timestamp >= ago(7d)
@@ -72,10 +95,13 @@ DeviceProcessEvents
 
 
 // ----------------------------------------------------------------------------
+
+
 // Query 8.5 [Tier 1]: ASR rule changes via PowerShell
 // Classification: CustomDetection-Ready
 // What it catches: Commands that modify Attack Surface Reduction rule IDs, actions, or exclusions.
 // MITRE ATT&CK: T1562.001
+// Tuning: ASR tuning scripts are common during rollouts; restrict alerts to non-change windows and unexpected tooling.
 // ----------------------------------------------------------------------------
 DeviceProcessEvents
 | where Timestamp >= ago(7d)
@@ -86,10 +112,13 @@ DeviceProcessEvents
 
 
 // ----------------------------------------------------------------------------
+
+
 // Query 8.6 [Tier 1]: ASR rule registry writes
 // Classification: CustomDetection-Ready
 // What it catches: Registry writes under the Windows Defender Exploit Guard ASR rules key.
 // MITRE ATT&CK: T1562.001
+// Tuning: Group Policy refreshes write ASR keys; compare rule actions against the approved baseline before alerting.
 // ----------------------------------------------------------------------------
 DeviceRegistryEvents
 | where Timestamp >= ago(7d)
@@ -99,6 +128,8 @@ DeviceRegistryEvents
 
 
 // ----------------------------------------------------------------------------
+
+
 // Query 8.7 [Tier 1]: Tamper protection registry writes
 // Classification: CustomDetection-Ready
 // What it catches: Registry writes to Defender feature values for tamper protection.
@@ -114,10 +145,20 @@ DeviceRegistryEvents
 
 
 // ----------------------------------------------------------------------------
+
+
+// ============================================================================
+// SECTION 2: Firewall, Service, and Event Log Tampering
+// Covers: 8.8, 8.9, 8.10, 8.11, 8.12, 8.13, 8.14
+// Focus: Detect firewall disablement, security service stops, event log clearing, and audit policy changes.
+// ============================================================================
+
+
 // Query 8.8 [Tier 1]: Firewall disabled via command line
 // Classification: CustomDetection-Ready
 // What it catches: netsh or PowerShell commands that turn off Windows Firewall profiles.
 // MITRE ATT&CK: T1562.004
+// Tuning: Network troubleshooting may toggle profiles briefly; review script parent, account, and persistence in the same session.
 // ----------------------------------------------------------------------------
 DeviceProcessEvents
 | where Timestamp >= ago(7d)
@@ -128,10 +169,13 @@ DeviceProcessEvents
 
 
 // ----------------------------------------------------------------------------
+
+
 // Query 8.9 [Tier 1]: Firewall disabled in registry
 // Classification: CustomDetection-Ready
 // What it catches: Registry writes setting EnableFirewall to zero for a firewall policy profile.
 // MITRE ATT&CK: T1562.004
+// Tuning: Third-party firewall management can write policy values; exclude approved vendor installers and verify domain policy state.
 // ----------------------------------------------------------------------------
 DeviceRegistryEvents
 | where Timestamp >= ago(7d)
@@ -143,15 +187,17 @@ DeviceRegistryEvents
 
 
 // ----------------------------------------------------------------------------
+
+
 // Query 8.10 [Tier 2]: Security, backup, and EDR service stop or disable commands
 // Classification: CustomDetection-Ready
 // What it catches: Commands that stop, delete, reconfigure, or disable Defender, firewall, logging, backup, or EDR services.
 // MITRE ATT&CK: T1562.001, T1489
 // Tuning: Add tenant-specific EDR service names to the alternation.
 // ----------------------------------------------------------------------------
-let StartTime = ago(7d);
+
 DeviceProcessEvents
-| where Timestamp >= StartTime
+| where Timestamp >= ago(7d)
 | where FileName in~ ("sc.exe", "net.exe", "net1.exe", "powershell.exe", "pwsh.exe", "wmic.exe")
 | where ProcessCommandLine matches regex @"(?i)(sc(\.exe)?\s+(stop|delete|config)|net(\.exe)?\s+stop|stop-service|remove-service|set-service)\s+.*(windefend|wdnissvc|sense|mpssvc|bfe|eventlog|vss|wbengine|sdrsvc|securityhealthservice|wscsvc|csfalconservice|csagent|sentinelagent|sentinelone|wazuhsvc)" or ProcessCommandLine matches regex @"(?i)wmic(\.exe)?\s+(service|process)\s+where\s+.*(windefend|wdnissvc|sense|msmpeng|mpssvc|csfalconservice|csagent|sentinelagent|wazuhsvc).*(delete|terminate)"
 | project Timestamp, DeviceId, DeviceName, AccountName, FileName, ProcessCommandLine, InitiatingProcessFileName, InitiatingProcessCommandLine, ProcessUniqueId, ReportId
@@ -159,15 +205,17 @@ DeviceProcessEvents
 
 
 // ----------------------------------------------------------------------------
+
+
 // Query 8.11 [Tier 2]: Security service Start value disabled in registry
 // Classification: CustomDetection-Ready
 // What it catches: Registry writes setting Start to 4 (disabled) for security, logging, or backup services.
 // MITRE ATT&CK: T1562.001, T1489
 // Tuning: Add tenant-specific EDR service keys to the alternation.
 // ----------------------------------------------------------------------------
-let StartTime = ago(7d);
+
 DeviceRegistryEvents
-| where Timestamp >= StartTime
+| where Timestamp >= ago(7d)
 | where RegistryKey matches regex @"(?i)\\Services\\(WinDefend|WdNisSvc|Sense|mpssvc|EventLog|VSS|wbengine|SDRSVC|SecurityHealthService|wscsvc|CSFalconService|CSAgent|SentinelAgent|WazuhSvc|WinRM)$"
 | where RegistryValueName =~ "Start"
 | where RegistryValueData in~ ("4", "0x00000004")
@@ -176,10 +224,13 @@ DeviceRegistryEvents
 
 
 // ----------------------------------------------------------------------------
+
+
 // Query 8.12 [Tier 1]: Event log clearing or channel disable via command line
 // Classification: CustomDetection-Ready
 // What it catches: wevtutil, Clear-EventLog, or Remove-EventLog commands that clear or disable logs.
 // MITRE ATT&CK: T1070.001, T1562.002
+// Tuning: Log rotation and archive scripts may clear logs; baseline approved maintenance accounts and scheduled tasks.
 // ----------------------------------------------------------------------------
 DeviceProcessEvents
 | where Timestamp >= ago(7d)
@@ -190,14 +241,17 @@ DeviceProcessEvents
 
 
 // ----------------------------------------------------------------------------
+
+
 // Query 8.13 [Tier 2]: Event log channel disabled in registry
 // Classification: CustomDetection-Ready
 // What it catches: Registry writes disabling an event log channel or the event log service.
 // MITRE ATT&CK: T1562.002
+// Tuning: Event log service tuning may set Start values on legacy hosts; verify against the golden image and change records.
 // ----------------------------------------------------------------------------
-let StartTime = ago(7d);
+
 DeviceRegistryEvents
-| where Timestamp >= StartTime
+| where Timestamp >= ago(7d)
 | where RegistryKey contains @"Services\EventLog"
 | where (RegistryValueName =~ "Start" and RegistryValueData in~ ("4", "0x00000004")) or (RegistryValueName =~ "Enabled" and RegistryValueData in~ ("0", "0x00000000"))
 | project Timestamp, DeviceId, DeviceName, ActionType, RegistryKey, RegistryValueName, RegistryValueData, InitiatingProcessFileName, InitiatingProcessCommandLine, InitiatingProcessAccountName, ReportId
@@ -205,10 +259,13 @@ DeviceRegistryEvents
 
 
 // ----------------------------------------------------------------------------
+
+
 // Query 8.14 [Tier 1]: Audit policy changes
 // Classification: CustomDetection-Ready
 // What it catches: auditpol set, clear, remove, or restore actions and wevtutil channel disable commands.
 // MITRE ATT&CK: T1562.002
+// Tuning: Audit policy is managed by Group Policy; exclude approved domain policy updates and review local auditpol changes.
 // ----------------------------------------------------------------------------
 DeviceProcessEvents
 | where Timestamp >= ago(7d)
@@ -219,29 +276,41 @@ DeviceProcessEvents
 
 
 // ----------------------------------------------------------------------------
+
+
+// ============================================================================
+// SECTION 3: Defender Tooling and PowerShell Logging Suppression
+// Covers: 8.15, 8.16, 8.17
+// Focus: Review Defender command activity and attempts to disable PowerShell logging.
+// ============================================================================
+
+
 // Query 8.15 [Tier 2]: Windows Defender command line activity
 // Classification: CustomDetection-Ready
 // What it catches: MpCmdRun and PowerShell Defender status, scan, signature, and preference commands.
 // MITRE ATT&CK: T1562.001, T1082
 // Tuning: Baseline scheduled scans and management tooling before alerting.
 // ----------------------------------------------------------------------------
-let StartTime = ago(7d);
+
 DeviceProcessEvents
-| where Timestamp >= StartTime
+| where Timestamp >= ago(7d)
 | where FileName =~ "MpCmdRun.exe" or (FileName in~ ("powershell.exe", "pwsh.exe") and ProcessCommandLine matches regex @"(?i)\b(Get-MpComputerStatus|Get-MpPreference|Get-MpThreat|Get-MpThreatDetection|Start-MpScan|Update-MpSignature|Add-MpPreference|Set-MpPreference|Remove-MpPreference)\b")
 | project Timestamp, DeviceId, DeviceName, AccountName, FileName, ProcessCommandLine, InitiatingProcessFileName, InitiatingProcessCommandLine, ProcessUniqueId, ReportId
 | order by Timestamp desc
 
 
 // ----------------------------------------------------------------------------
+
+
 // Query 8.16 [Tier 2]: Script block logging disabled in registry
 // Classification: CustomDetection-Ready
 // What it catches: Registry writes setting PowerShell script block, module, or transcription logging to zero.
 // MITRE ATT&CK: T1562.002
+// Tuning: Some advanced audit baselines disable verbose module logging; compare writes to the approved logging policy.
 // ----------------------------------------------------------------------------
-let StartTime = ago(7d);
+
 DeviceRegistryEvents
-| where Timestamp >= StartTime
+| where Timestamp >= ago(7d)
 | where RegistryKey matches regex @"(?i)\\Policies\\Microsoft\\Windows\\PowerShell\\(ScriptBlockLogging|ModuleLogging|Transcription)$"
 | where RegistryValueName in~ ("EnableScriptBlockLogging", "EnableScriptBlockInvocationLogging", "EnableModuleLogging", "EnableTranscripting", "EnableInvocationHeader")
 | where RegistryValueData in~ ("0", "0x00000000")
@@ -250,14 +319,17 @@ DeviceRegistryEvents
 
 
 // ----------------------------------------------------------------------------
+
+
 // Query 8.17 [Tier 2]: Logging suppression commands via PowerShell or reg.exe
 // Classification: CustomDetection-Ready
 // What it catches: Commands that delete or modify PowerShell logging policy keys and values.
 // MITRE ATT&CK: T1562.002
+// Tuning: Logging rollout scripts modify policy values; approve by change record and review deletes or zero values only.
 // ----------------------------------------------------------------------------
-let StartTime = ago(7d);
+
 DeviceProcessEvents
-| where Timestamp >= StartTime
+| where Timestamp >= ago(7d)
 | where FileName in~ ("powershell.exe", "pwsh.exe", "reg.exe", "cmd.exe")
 | where ProcessCommandLine contains "ScriptBlockLogging" or ProcessCommandLine contains "ModuleLogging" or ProcessCommandLine contains "Transcription" or ProcessCommandLine contains "CommandLineAuditing" or (ProcessCommandLine contains "Remove-ItemProperty" and ProcessCommandLine contains @"Policies\Microsoft\Windows")
 | project Timestamp, DeviceId, DeviceName, AccountName, FileName, ProcessCommandLine, InitiatingProcessFileName, InitiatingProcessCommandLine, ProcessUniqueId, ReportId
@@ -265,14 +337,24 @@ DeviceProcessEvents
 
 
 // ----------------------------------------------------------------------------
+
+
+// ============================================================================
+// SECTION 4: UAC, Credential Guard, and Driver Load Tampering
+// Covers: 8.18, 8.19, 8.20
+// Focus: Detect UAC downgrade, LSA or Credential Guard disablement, and suspicious driver loads.
+// ============================================================================
+
+
 // Query 8.18 [Tier 2]: UAC and consent prompt changes
 // Classification: CustomDetection-Ready
 // What it catches: Registry writes disabling UAC, admin consent prompts, secure desktop, or token filtering.
 // MITRE ATT&CK: T1548.002
+// Tuning: Application installers can prompt for UAC changes; focus on EnableLUA zero, token filtering policy, and secure desktop disable.
 // ----------------------------------------------------------------------------
-let StartTime = ago(7d);
+
 DeviceRegistryEvents
-| where Timestamp >= StartTime
+| where Timestamp >= ago(7d)
 | where RegistryKey contains @"Windows\CurrentVersion\Policies\System" or RegistryKey contains @"Security\Policies"
 | where (RegistryValueName =~ "EnableLUA" and RegistryValueData in~ ("0", "0x00000000")) or (RegistryValueName =~ "ConsentPromptBehaviorAdmin" and RegistryValueData in~ ("0", "0x00000000")) or (RegistryValueName =~ "PromptOnSecureDesktop" and RegistryValueData in~ ("0", "0x00000000")) or (RegistryValueName =~ "FilterAdministratorToken" and RegistryValueData in~ ("0", "0x00000000")) or (RegistryValueName =~ "LocalAccountTokenFilterPolicy" and RegistryValueData in~ ("1", "0x00000001")) or (RegistryValueName =~ "ConsentPromptBehaviorUser" and RegistryValueData in~ ("0", "0x00000000"))
 | project Timestamp, DeviceId, DeviceName, ActionType, RegistryKey, RegistryValueName, RegistryValueData, InitiatingProcessFileName, InitiatingProcessCommandLine, InitiatingProcessAccountName, ReportId
@@ -280,15 +362,17 @@ DeviceRegistryEvents
 
 
 // ----------------------------------------------------------------------------
+
+
 // Query 8.19 [Tier 2]: LSA protection or Credential Guard disabled
 // Classification: CustomDetection-Ready
 // What it catches: Registry writes disabling RunAsPPL, Credential Guard, or virtualization based security.
 // MITRE ATT&CK: T1562.001
 // Tuning: Confirm value names and default values for the OS baseline in the tenant.
 // ----------------------------------------------------------------------------
-let StartTime = ago(7d);
+
 DeviceRegistryEvents
-| where Timestamp >= StartTime
+| where Timestamp >= ago(7d)
 | where RegistryKey matches regex @"(?i)\\Control\\(Lsa|DeviceGuard|LSA\\CredentialGuard)"
 | where (RegistryValueName in~ ("RunAsPPL", "RunAsPPLBoot", "EnableVirtualizationBasedSecurity", "Enabled") and RegistryValueData in~ ("0", "0x00000000")) or (RegistryValueName =~ "LsaCfgFlags" and RegistryValueData in~ ("0", "0x00000000"))
 | project Timestamp, DeviceId, DeviceName, ActionType, RegistryKey, RegistryValueName, RegistryValueData, InitiatingProcessFileName, InitiatingProcessCommandLine, InitiatingProcessAccountName, ReportId
@@ -296,26 +380,38 @@ DeviceRegistryEvents
 
 
 // ----------------------------------------------------------------------------
+
+
 // Query 8.20 [Tier 2]: Vulnerable or suspicious driver image loads
 // Classification: CustomDetection-Ready
 // What it catches: Known vulnerable driver names or .sys files loaded outside standard driver directories.
 // MITRE ATT&CK: T1068, T1562.001
 // Tuning: Add confirmed vulnerable driver names from the tenant software inventory.
 // ----------------------------------------------------------------------------
-let StartTime = ago(7d);
+
 DeviceImageLoadEvents
-| where Timestamp >= StartTime
+| where Timestamp >= ago(7d)
 | where FileName endswith ".sys"
-| where FileName in~ ("dbutil_2_3.sys", "gdrv.sys", "gdrv2.sys", "RTCore64.sys", "RTCore32.sys", "WinRing0x64.sys", "WinRing0.sys", "ENE.sys", "iQVW64.SYS", "iQVW32.SYS", "trueSight.sys", "rwdrv.sys", "Aswarpot.sys", "d3pow.sys") or (FolderPath !contains @"\System32\drivers@@" and FolderPath !contains @"\System32\DriverStore@@" and FolderPath !contains @"\SysWOW64@@" and FolderPath !contains @"\System32\drivers\etc\")
+| where FileName in~ ("dbutil_2_3.sys", "gdrv.sys", "gdrv2.sys", "RTCore64.sys", "RTCore32.sys", "WinRing0x64.sys", "WinRing0.sys", "ENE.sys", "iQVW64.SYS", "iQVW32.SYS", "trueSight.sys", "rwdrv.sys", "Aswarpot.sys", "d3pow.sys") or (FolderPath !contains @"\System32\drivers" and FolderPath !contains @"\System32\DriverStore" and FolderPath !contains @"\SysWOW64" and FolderPath !contains @"\System32\drivers\etc")
 | project Timestamp, DeviceId, DeviceName, FileName, FolderPath, SHA1, SHA256, InitiatingProcessFileName, InitiatingProcessCommandLine, InitiatingProcessAccountName, ReportId
 | order by Timestamp desc
 
 
 // ----------------------------------------------------------------------------
+
+
+// ============================================================================
+// SECTION 5: Boot Configuration and Security Process Termination
+// Covers: 8.21, 8.22, 8.23
+// Focus: Detect boot entry tampering and termination of security processes.
+// ============================================================================
+
+
 // Query 8.21 [Tier 1]: Boot configuration tampering via bcdedit
 // Classification: CustomDetection-Ready
 // What it catches: bcdedit commands that alter boot entries, recovery, debugging, or integrity settings.
 // MITRE ATT&CK: T1542
+// Tuning: Recovery and debugging changes may be legitimate during maintenance; baseline approved admin accounts and change windows.
 // ----------------------------------------------------------------------------
 DeviceProcessEvents
 | where Timestamp >= ago(7d)
@@ -326,15 +422,17 @@ DeviceProcessEvents
 
 
 // ----------------------------------------------------------------------------
+
+
 // Query 8.22 [Tier 2]: Boot execution and pending rename registry writes
 // Classification: CustomDetection-Ready
 // What it catches: Changes to BootExecute or PendingFileRenameOperations in Session Manager.
 // MITRE ATT&CK: T1542
 // Tuning: PendingFileRenameOperations is used by legitimate installers; review BootExecute first.
 // ----------------------------------------------------------------------------
-let StartTime = ago(7d);
+
 DeviceRegistryEvents
-| where Timestamp >= StartTime
+| where Timestamp >= ago(7d)
 | where RegistryKey contains @"CurrentControlSet\Control\Session Manager"
 | where RegistryValueName in~ ("BootExecute", "PendingFileRenameOperations")
 | project Timestamp, DeviceId, DeviceName, ActionType, RegistryKey, RegistryValueName, RegistryValueData, InitiatingProcessFileName, InitiatingProcessCommandLine, InitiatingProcessAccountName, ReportId
@@ -342,6 +440,8 @@ DeviceRegistryEvents
 
 
 // ----------------------------------------------------------------------------
+
+
 // Query 8.23 [Tier 1]: Security tool process termination
 // Classification: CustomDetection-Ready
 // What it catches: taskkill, Stop-Process, or wmic commands targeting Defender, EDR, or monitoring processes.
@@ -357,63 +457,98 @@ DeviceProcessEvents
 
 
 // ----------------------------------------------------------------------------
+
+
+// ============================================================================
+// SECTION 6: Correlated Tampering Timelines and Baselines
+// Covers: 8.24, 8.25, 8.26
+// Focus: Correlate process and registry tampering, non-compliant controls, and rare tampering actors.
+// ============================================================================
+
+
 // Query 8.24 [Tier 3]: Tampering timeline across process and registry events
 // Classification: Hunting-Only
 // What it catches: Security control tampering process and registry activity in one chronological timeline.
 // MITRE ATT&CK: T1562.001, T1070.001
+// Tuning: Union timeline includes noisy process and registry matches; filter to the incident device and review the earliest tamper event.
 // ----------------------------------------------------------------------------
-let StartTime = ago(7d);
-let proctamper = DeviceProcessEvents
-| where Timestamp >= StartTime
-| where ProcessCommandLine matches regex @"(?i)(add-mppreference|set-mppreference|remove-mppreference|disablerealtimemonitoring|disableioavprotection|disablebehaviormonitoring|attacksurfacereduction|wevtutil\s+cl|auditpol\s+/|netsh\s+advfirewall|bcdedit|taskkill.*(msmpeng|sense)|stop-service.*(windefend|sense|mpssvc)|sc(\.exe)?\s+(stop|config|delete)\s+.*(windefend|sense|mpssvc|csfalconservice|sentinelagent|wazuhsvc))"
-| project Timestamp, DeviceId, DeviceName, Source = "Process", Actor = AccountName, Action = FileName, Detail = ProcessCommandLine;
-let regtamper = DeviceRegistryEvents
-| where Timestamp >= StartTime
-| where RegistryKey matches regex @"(?i)(windows defender\\(exclusions|features)|exploit guard\\asr|firewallpolicy|services\\(eventlog|windefend|sense|mpssvc)|scriptblocklogging|policies\\system|control\\(lsa|deviceguard)|session manager)"
-| project Timestamp, DeviceId, DeviceName, Source = "Registry", Actor = InitiatingProcessAccountName, Action = RegistryValueName, Detail = strcat(RegistryKey, "=", RegistryValueData);
-union proctamper, regtamper
+// Stage 1: normalize process tampering commands inline into a shared timeline schema, then
+// stage 2: union registry tampering writes inline into the same schema.
+union
+    // Stage 1: inline process tampering events normalized to Source, Actor, Action, and Detail.
+    (
+        DeviceProcessEvents
+        | where Timestamp >= ago(7d)
+        | where ProcessCommandLine matches regex @"(?i)(add-mppreference|set-mppreference|remove-mppreference|disablerealtimemonitoring|disableioavprotection|disablebehaviormonitoring|attacksurfacereduction|wevtutil\s+cl|auditpol\s+/|netsh\s+advfirewall|bcdedit|taskkill.*(msmpeng|sense)|stop-service.*(windefend|sense|mpssvc)|sc(\.exe)?\s+(stop|config|delete)\s+.*(windefend|sense|mpssvc|csfalconservice|sentinelagent|wazuhsvc))"
+        | project Timestamp, DeviceId, DeviceName, Source = "Process", Actor = AccountName, Action = FileName, Detail = ProcessCommandLine
+    ),
+    // Stage 2: inline registry tampering events normalized to the same timeline schema.
+    (
+        DeviceRegistryEvents
+        | where Timestamp >= ago(7d)
+        | where RegistryKey matches regex @"(?i)(windows defender\\(exclusions|features)|exploit guard\\asr|firewallpolicy|services\\(eventlog|windefend|sense|mpssvc)|scriptblocklogging|policies\\system|control\\(lsa|deviceguard)|session manager)"
+        | project Timestamp, DeviceId, DeviceName, Source = "Registry", Actor = InitiatingProcessAccountName, Action = RegistryValueName, Detail = strcat(RegistryKey, "=", RegistryValueData)
+    )
+// Sort chronologically to reconstruct the tamper sequence across both sources.
 | order by Timestamp desc
 
 
 // ----------------------------------------------------------------------------
+
+
 // Query 8.25 [Tier 3]: Non-compliant Defender, ASR, firewall, and account controls
 // Classification: Hunting-Only
 // What it catches: Device security configuration assessments marked non-compliant with control names.
 // MITRE ATT&CK: T1562.001
 // Tuning: Widen or narrow the ConfigurationName filter to match tenant policy names.
 // ----------------------------------------------------------------------------
-let StartTime = ago(30d);
-let noncompliant = DeviceTvmSecureConfigurationAssessment
-| where Timestamp >= StartTime
+// Stage 1: inline the latest non-compliant security assessment per device and control.
+DeviceTvmSecureConfigurationAssessment
+| where Timestamp >= ago(30d)
 | where IsApplicable == true and IsCompliant == false
-| summarize LastSeen = max(Timestamp), Context = any(Context), ConfigurationCategory = any(ConfigurationCategory), ConfigurationSubcategory = any(ConfigurationSubcategory), ConfigurationImpact = max(ConfigurationImpact) by DeviceId, DeviceName, ConfigurationId;
-noncompliant
-| join kind=inner (DeviceTvmSecureConfigurationAssessmentKB | project ControlId = ConfigurationId, ConfigurationName, RiskDescription, RemediationOptions) on $left.ConfigurationId == $right.ControlId
+| summarize LastSeen = max(Timestamp), Context = any(Context), ConfigurationCategory = any(ConfigurationCategory), ConfigurationSubcategory = any(ConfigurationSubcategory), ConfigurationImpact = max(ConfigurationImpact) by DeviceId, DeviceName, ConfigurationId
+// Stage 2: join the control key to the inline KB subquery for readable names and remediation text.
+| join kind=inner (
+    DeviceTvmSecureConfigurationAssessmentKB
+    | project ControlId = ConfigurationId, ConfigurationName, RiskDescription, RemediationOptions
+) on $left.ConfigurationId == $right.ControlId
+// Focus on Defender, ASR, firewall, and account controls tied to tampering.
 | where ConfigurationName contains "Defender" or ConfigurationName contains "Antivirus" or ConfigurationName contains "Attack surface" or ConfigurationName contains "Firewall" or ConfigurationName contains "Credential Guard" or ConfigurationCategory in~ ("Accounts")
 | project DeviceId, DeviceName, ConfigurationId, ConfigurationName, ConfigurationCategory, ConfigurationSubcategory, ConfigurationImpact, LastSeen, RiskDescription, RemediationOptions, Context
 | order by LastSeen desc
 
 
 // ----------------------------------------------------------------------------
+
+
 // Query 8.26 [Tier 4]: Rare tampering actor and host baseline
 // Classification: Hunting-Only
 // What it catches: Tampering commands run by accounts or on hosts with little prior tampering activity.
 // MITRE ATT&CK: T1562.001
 // Tuning: Adjust ActorHosts and HostEvents thresholds for fleet size.
 // ----------------------------------------------------------------------------
-let StartTime = ago(30d);
-let tamper = DeviceProcessEvents
-| where Timestamp >= StartTime
+// Stage 1: collect tampering commands with actor and host attributes inline.
+DeviceProcessEvents
+| where Timestamp >= ago(30d)
 | where ProcessCommandLine matches regex @"(?i)(add-mppreference|set-mppreference|remove-mppreference|disablerealtimemonitoring|disableioavprotection|disablebehaviormonitoring|attacksurfacereduction|wevtutil\s+cl|auditpol\s+/|netsh\s+advfirewall|bcdedit|taskkill.*(msmpeng|sense)|stop-service.*(windefend|sense|mpssvc)|sc(\.exe)?\s+(stop|config|delete)\s+.*(windefend|sense|mpssvc|csfalconservice|sentinelagent|wazuhsvc))"
-| project Timestamp, DeviceId, DeviceName, AccountName, FileName, ProcessCommandLine, ProcessUniqueId, InitiatingProcessFileName, InitiatingProcessUniqueId;
-let actorbase = tamper
-| summarize ActorHosts = dcount(DeviceName), ActorEvents = count() by AccountName;
-let hostbase = tamper
-| summarize HostEvents = count(), HostDays = dcount(startofday(Timestamp)) by DeviceName;
-tamper
-| join kind=leftouter (actorbase | project ActorAccount = AccountName, ActorHosts, ActorEvents) on $left.AccountName == $right.ActorAccount
-| join kind=leftouter (hostbase | project BaseDevice = DeviceName, HostEvents, HostDays) on $left.DeviceName == $right.BaseDevice
+| project Timestamp, DeviceId, DeviceName, AccountName, FileName, ProcessCommandLine, ProcessUniqueId, InitiatingProcessFileName, InitiatingProcessUniqueId
+// Stage 2: left join the inline per-account tampering baseline for actor rarity.
+| join kind=leftouter (
+    DeviceProcessEvents
+    | where Timestamp >= ago(30d)
+    | where ProcessCommandLine matches regex @"(?i)(add-mppreference|set-mppreference|remove-mppreference|disablerealtimemonitoring|disableioavprotection|disablebehaviormonitoring|attacksurfacereduction|wevtutil\s+cl|auditpol\s+/|netsh\s+advfirewall|bcdedit|taskkill.*(msmpeng|sense)|stop-service.*(windefend|sense|mpssvc)|sc(\.exe)?\s+(stop|config|delete)\s+.*(windefend|sense|mpssvc|csfalconservice|sentinelagent|wazuhsvc))"
+    | summarize ActorHosts = dcount(DeviceName), ActorEvents = count() by AccountName
+    | project ActorAccount = AccountName, ActorHosts, ActorEvents
+) on $left.AccountName == $right.ActorAccount
+// Stage 3: left join the inline per-host tampering baseline for host rarity.
+| join kind=leftouter (
+    DeviceProcessEvents
+    | where Timestamp >= ago(30d)
+    | where ProcessCommandLine matches regex @"(?i)(add-mppreference|set-mppreference|remove-mppreference|disablerealtimemonitoring|disableioavprotection|disablebehaviormonitoring|attacksurfacereduction|wevtutil\s+cl|auditpol\s+/|netsh\s+advfirewall|bcdedit|taskkill.*(msmpeng|sense)|stop-service.*(windefend|sense|mpssvc)|sc(\.exe)?\s+(stop|config|delete)\s+.*(windefend|sense|mpssvc|csfalconservice|sentinelagent|wazuhsvc))"
+    | summarize HostEvents = count(), HostDays = dcount(startofday(Timestamp)) by DeviceName
+    | project BaseDevice = DeviceName, HostEvents, HostDays
+) on $left.DeviceName == $right.BaseDevice
+// Surface events tied to rare actors or hosts; tune thresholds for fleet size.
 | where ActorHosts <= 2 or HostEvents <= 3
 | project Timestamp, DeviceName, AccountName, ActorHosts, ActorEvents, HostEvents, HostDays, FileName, ProcessCommandLine, InitiatingProcessFileName
 | order by Timestamp desc
-

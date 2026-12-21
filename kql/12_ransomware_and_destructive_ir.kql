@@ -1,20 +1,31 @@
 // ============================================================================
+// Microsoft Defender XDR IR KQL Runbook
 // File: 12_ransomware_and_destructive_ir.kql
 // Domain: Ransomware, destructive commands, and recovery sabotage
-// Purpose: Ransomware and destructive incident response hunts for Microsoft
-//          Defender XDR Advanced Hunting.
+// Purpose: Hunt for shadow copy and backup destruction, ransomware artifacts, destructive system and identity actions, and pre-ransomware chains during incident response.
+// Coverage: Shadow copy deletion, backup catalog and recovery disable commands, mass rename and modification, ransom notes and encrypted extensions, encryption tooling, service stops, event log clearing, disk wipe, destructive directory changes, registry tampering, recovery chain staging, and backup file deletion.
+// Tables: DeviceFileEvents, DeviceProcessEvents, DeviceRegistryEvents, IdentityDirectoryEvents
 // Design rules:
-//   - Defender XDR Advanced Hunting tables only, per schema/xdr_tables.json.
-//   - Every query filters on Timestamp with ago() or a StartTime variable.
-//   - One query per block, two blank lines between blocks.
-//   - No containment actions, automatic response logic, or Sentinel tables.
-//   - CustomDetection-Ready queries use one table and no join or union.
-// Classification summary:
-//   CustomDetection-Ready: 10
-//   Hunting-Only: 2
-// Tier summary: T1=5, T2=5, T3=1, T4=1
+//   - Defender XDR Advanced Hunting tables only (schema/xdr_tables.json).
+//   - Every query filters Timestamp first with ago() or datetime().
+//   - One standalone query per block; two blank lines between queries.
+//   - Complex queries carry inline comments explaining stages and thresholds.
+//   - No containment actions or automatic response logic.
+// Classification summary: 10 CustomDetection-Ready, 2 Hunting-Only.
+// Tier summary: T1=5, T2=5, T3=1, T4=1.
+// Sections:
+//   1. Shadow copy and recovery sabotage
+//   2. Mass file impact and ransomware artifacts
+//   3. Service, log, disk, identity, and registry destruction
+//   4. Pre-ransomware chain and backup file deletion
 // ============================================================================
 
+
+// ============================================================================
+// SECTION 1: Shadow copy and recovery sabotage
+// Covers: 12.1, 12.2
+// Focus: Detect shadow copy deletion and backup catalog or recovery disable commands that prepare a host for ransomware.
+// ============================================================================
 
 // Query 12.1 [Tier 1]: Shadow copy deletion via vssadmin, wmic, or PowerShell
 // Classification: CustomDetection-Ready
@@ -44,6 +55,12 @@ DeviceProcessEvents
 | order by Timestamp desc
 
 
+// ============================================================================
+// SECTION 2: Mass file impact and ransomware artifacts
+// Covers: 12.3, 12.4, 12.5
+// Focus: Identify bulk rename or modification bursts, ransom note names or encrypted extensions, and encryption utility command lines.
+// ============================================================================
+
 // Query 12.3 [Tier 3]: Mass file rename or modification
 // Classification: Hunting-Only
 // What it catches: A device renaming or modifying many distinct files across several folders in five minutes.
@@ -53,7 +70,9 @@ DeviceProcessEvents
 DeviceFileEvents
 | where Timestamp >= ago(7d)
 | where ActionType in~ ("FileRenamed", "FileModified")
+// Summarize rename and modification bursts per device in five-minute buckets.
 | summarize Files = dcount(FileName), Folders = dcount(FolderPath), Events = count(), FirstSeen = min(Timestamp), LastSeen = max(Timestamp), SampleFiles = make_set(FileName, 20), SampleProcesses = make_set(InitiatingProcessFileName, 10) by DeviceId, DeviceName, bin(Timestamp, 5m)
+// Require many changed files across multiple folders to separate encryption impact from ordinary edits.
 | where Files >= 100 and Folders >= 3
 | order by Files desc
 
@@ -85,6 +104,12 @@ DeviceProcessEvents
 | project Timestamp, DeviceId, DeviceName, AccountName, FileName, ProcessCommandLine, InitiatingProcessFileName, InitiatingProcessCommandLine, SHA1, SHA256, ReportId
 | order by Timestamp desc
 
+
+// ============================================================================
+// SECTION 3: Service, log, disk, identity, and registry destruction
+// Covers: 12.6, 12.7, 12.8, 12.9, 12.10
+// Focus: Find service stops, event log clearing, disk wipe commands, destructive directory changes, and security-related registry tampering.
+// ============================================================================
 
 // Query 12.6 [Tier 2]: Service stops for backup, AV, database, or recovery services
 // Classification: CustomDetection-Ready
@@ -156,29 +181,39 @@ DeviceRegistryEvents
 | order by Timestamp desc
 
 
+// ============================================================================
+// SECTION 4: Pre-ransomware chain and backup file deletion
+// Covers: 12.11, 12.12
+// Focus: Correlate preparation sabotage with ransom notes and mass file impact, and catch deletion of backup, recovery, or shadow copy data.
+// ============================================================================
+
 // Query 12.11 [Tier 4]: Pre-ransomware staging and encryption chain
 // Classification: Hunting-Only
 // What it catches: Recovery or backup sabotage followed by a ransom note and mass file changes on one device.
 // MITRE ATT&CK: T1490, T1486, T1070.001
 // Tuning: Review the complete process lineage and confirm legitimate recovery operations.
 // ----------------------------------------------------------------------------
-let StartTime = ago(7d);
-let prep = DeviceProcessEvents
-    | where Timestamp >= StartTime
-    | where ProcessCommandLine matches regex @"(?i)(shadowcopy|vssadmin|wbadmin|recoveryenabled|reagentc|wevtutil|cipher\s+/w|sdelete)"
-    | project DeviceId, PrepTime = Timestamp, PrepProcess = FileName, PrepCommand = ProcessCommandLine, PrepReportId = ReportId;
-let notes = DeviceFileEvents
-    | where Timestamp >= StartTime
+// Find recovery, backup, log, and wipe preparation commands and retain their timing per device.
+DeviceProcessEvents
+| where Timestamp >= ago(7d)
+| where ProcessCommandLine matches regex @"(?i)(shadowcopy|vssadmin|wbadmin|recoveryenabled|reagentc|wevtutil|cipher\s+/w|sdelete)"
+| project DeviceId, PrepTime = Timestamp, PrepProcess = FileName, PrepCommand = ProcessCommandLine, PrepReportId = ReportId
+// Find ransom-note-like file names with their creation time and folder.
+| join kind=inner (
+    DeviceFileEvents
+    | where Timestamp >= ago(7d)
     | where FileName matches regex @"(?i)(readme|decrypt|restore|ransom|recover|unlock|locked|encrypted)"
-    | project DeviceId, NoteTime = Timestamp, NoteName = FileName, NoteFolder = FolderPath, NoteReportId = ReportId;
-let activity = DeviceFileEvents
-    | where Timestamp >= StartTime
-    | where ActionType in~ ("FileModified", "FileRenamed")
-    | summarize ChangedFiles = dcount(FileName), EncryptionStart = min(Timestamp), EncryptionEnd = max(Timestamp) by DeviceId;
-prep
-| join kind=inner notes on DeviceId
+    | project DeviceId, NoteTime = Timestamp, NoteName = FileName, NoteFolder = FolderPath, NoteReportId = ReportId
+  ) on DeviceId
+// Require a note on the same device within two hours after the recovery sabotage step.
 | where NoteTime >= PrepTime and NoteTime <= PrepTime + 2h
-| join kind=leftouter activity on DeviceId
+// Collapse file modification and rename activity inline to one row per device for the chain join.
+| join kind=leftouter (
+    DeviceFileEvents
+    | where Timestamp >= ago(7d)
+    | where ActionType in~ ("FileModified", "FileRenamed")
+    | summarize ChangedFiles = dcount(FileName), EncryptionStart = min(Timestamp), EncryptionEnd = max(Timestamp) by DeviceId
+  ) on DeviceId
 | where ChangedFiles >= 50 or isempty(ChangedFiles)
 | project DeviceId, PrepTime, PrepProcess, PrepCommand, NoteTime, NoteName, NoteFolder, ChangedFiles, EncryptionStart, EncryptionEnd, PrepReportId, NoteReportId
 | order by NoteTime desc

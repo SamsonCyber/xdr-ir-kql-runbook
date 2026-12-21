@@ -1,6 +1,6 @@
 # Source Directory
 
-Operator-facing source list for the Defender XDR IR KQL runbook. Every URL below was fetched during the 2026-12-21 research pass, and all 90 URLs returned HTTP 200 in a final check before delivery. One transient exception is marked in the notes: detect.fyi returned HTTP 403 to curl on the first attempt while the article text still rendered.
+Operator-facing source list for the Defender XDR IR KQL runbook. Every URL below was fetched during the 2026-12-21 research pass, and all listed URLs returned HTTP 200 in the final check before delivery. One transient exception is marked in the notes: detect.fyi returned HTTP 403 to curl on the first attempt while the article text still rendered.
 
 Use this directory with `research/RESEARCH_BRIEF.md`, which records what each source actually supports.
 
@@ -118,8 +118,33 @@ The remaining table pages follow the same `advanced-hunting-<lowercase-table>-ta
 | Break the 30,000 rows limit with Advanced Hunting API (Jan 2025) | https://techcommunity.microsoft.com/blog/coreinfrastructureandsecurityblog/break-the-30000-rows-limit-with-advanced-hunting-api/4365565 | API pagination context from the pre-100k era; check current limits before reuse |
 | Microsoft Defender for Endpoint commonly used queries and examples (Oct 2020) | https://techcommunity.microsoft.com/blog/coreinfrastructureandsecurityblog/microsoft-defender-for-endpoint-commonly-used-queries-and-examples/1795046 | Classic device, event, firewall, and logon queries with ActionType examples |
 | Think before you ClickFix (Microsoft Security blog, Aug 2025) | https://www.microsoft.com/en-us/security/blog/2025/08/21/think-before-you-clickfix-analyzing-the-clickfix-social-engineering-technique | RunMRU registry hunting, msiexec and script host install lures, Defender XDR and Sentinel queries |
+| Threat actors misuse OAuth applications (Microsoft Security blog, Dec 2023) | https://www.microsoft.com/en-us/security/blog/2023/12/12/threat-actors-misuse-oauth-applications-to-automate-financially-driven-attacks/ | OAuth app creation and modification, BEC mailbox reconnaissance, password spray through OAuth2 token logons, CloudAppEvents and AADSignInEventsBeta queries |
+| Defenders beware: post-ransomware investigations (Microsoft Security blog, Oct 2022) | https://www.microsoft.com/en-us/security/blog/2022/10/18/defenders-beware-a-case-for-post-ransomware-investigations/ | Post-ransomware hunting: PsExec, Impacket, WMI process creation, WDigest, scheduled tasks, SSH, antivirus tampering |
+| Midnight Blizzard RDP file phishing (Microsoft Security blog, Oct 2024) | https://www.microsoft.com/en-us/security/blog/2024/10/29/midnight-blizzard-conducts-large-scale-spear-phishing-campaign-using-rdp-files/ | RDP file attachment tradecraft and Outlook temporary folder artifacts used in the cyb3rmik3 query |
+| Hunting and responding to QR code phishing (Tech Community, Apr 2024) | https://techcommunity.microsoft.com/blog/microsoftthreatprotectionblog/hunting-and-responding-to-qr-code-based-phishing-attacks-with-defender-for-offic/4074730 | EmailUrlInfo UrlLocation QRCode sender prevalence queries and QR phishing response guidance |
 
-## 4. Independent blogs and references
+## 4. X posts
+
+These posts were read with the fxtwitter status API and each x.com status page returned HTTP 200. They are short field notes or hunt ideas that pair with the KQL repos below.
+
+| Post | URL | What it supports |
+|---|---|---|
+| @Antonlovesdnb: KQL for LOLRMM hunting | https://x.com/Antonlovesdnb/status/1840823846720385482 | externaldata against the LOLRMM catalog, RMM detection in DeviceProcessEvents; referenced by the Bert-Jan Pals RMM query |
+| @d4rksystem: Cobalt Strike named pipes | https://x.com/d4rksystem/status/1357010969264873472 | Default Cobalt Strike pipe pattern MSSE-x-server and named pipe hunting in DeviceEvents |
+| @rpargman: Cobalt Strike pipe patterns | https://x.com/rpargman/status/1359961601160351744 | Extended default pipe list for Cobalt Strike 4.x and named pipe detection |
+| @adamtheanalyst: Telegram C2 hunt | https://x.com/adamtheanalyst/status/1592561452803829760 | Hunt binaries that call api.telegram.org, a cloud service C2 lead |
+| @Kostastsale: Explorer to PowerShell to Mshta | https://x.com/Kostastsale/status/1691302618037903363 | Parent-child process tree hunting for obfuscated command execution |
+| @cyb3rops: Outlook temporary folder RDP files | https://x.com/cyb3rops/status/1851880158640099675 | Regex and string patterns for RDP files opened from Outlook mail attachments |
+| @1ZRR4H: Qakbot post-compromise discovery | https://x.com/1ZRR4H/status/1568395544359309312 | Concrete discovery command list: net view, arp, ipconfig, nslookup, net share, whoami, netstat |
+| @ITguySoCal: OfficeHome with empty DeviceID | https://x.com/ITguySoCal/status/1743785230396514464 | IR tip on OfficeHome activity and empty DeviceId as an investigation signal |
+| @malmoeb: Executables launched from Users Public | https://x.com/malmoeb/status/1617052464288763910 | Hunt launches from C:\Users\Public and other user-writable paths |
+| @MsftSecIntel: Storm-0539 phishing and gift card fraud | https://x.com/MsftSecIntel/status/1735351713907773711 | Email and SMS phishing tradecraft context for retail BEC and gift card fraud hunts |
+| @MsftSecIntel: Email marketing account phishing | https://x.com/MsftSecIntel/status/1374148156301004800 | Legitimate email marketing infrastructure and sender reputation context for EmailEvents hunts |
+| @MsftSecIntel: DART guidance on AI-accelerated intrusions | https://x.com/MsftSecIntel/status/2132599153171517925 | Containment and recovery guidance for incidents that use AI to accelerate reconnaissance and post-compromise activity |
+| @MsftSecIntel: Agentic offensive frameworks beyond ARTEX | https://x.com/MsftSecIntel/status/2135056358298828823 | Context on CyberStrikeAI and agentic offense, including scanning, credential testing, cloud assessment, web shells, and C2 |
+| @ateixei: detection engineering data pipelines | https://x.com/ateixei/status/2127328914775118009 | Detection engineering context from the detect.fyi editor and author of the prevalence article |
+
+## 5. Independent blogs and references
 
 | Source | URL | What it supports |
 |---|---|---|
@@ -133,10 +158,14 @@ The remaining table pages follow the same `advanced-hunting-<lowercase-table>-ta
 | Thomas Naunheim: Identity security monitoring in Microsoft cloud services | https://www.cloud-architekt.net/identity-security-monitoring | Identity table roles, Entra and Defender for Identity telemetry mapping |
 | Decryption Digest: Microsoft 365 Defender incident investigation guide | https://www.decryptiondigest.com/blog/microsoft-365-defender-incident-investigation-guide | Incident triage workflow, incident sections, Advanced Hunting evidence gaps, role access notes |
 | Marc-Antoine Lambert: 10 useful KQL queries for IT admins | https://www.malambert.ca/en/blog/microsoft-defender-advanced-hunting-10-kql-queries-it-admin | Sensor health, exposure, ASR ActionType prefix summary, PowerShell, privileged RDP, vulnerable software, alert queries |
+| KQL Query: Incident Response Part 1, IR on Microsoft Security incidents | https://kqlquery.com/posts/kql-incident-response/ | Defender incident KQL workflow: let-scoped device and window variables, next() gap timing, union of malicious activity queries, inbound connections, file analysis, Run key forensics |
+| KQL Query: Incident Response Part 2, other logs | https://kqlquery.com/posts/kql-incident-response-everything-else/ | Collecting Windows Security events and other logs outside the SIEM into Azure Data Explorer for KQL analysis |
+| KQL Query: Incident Response Part 3, Live Response | https://kqlquery.com/posts/leveraging-live-response/ | Live Response permissions, commands, file triage, DFIR scripts, and community scripts |
+| KQL Search | https://www.kqlsearch.com | Search engine for KQL queries across Microsoft Sentinel, Defender, and Azure Monitor with table and author filters |
 
 The detect.fyi URL returned HTTP 403 to curl on the first research attempt while the saved page still contained the article text used for the prevalence notes. It returned HTTP 200 in the final URL check.
 
-## 5. Public KQL repositories
+## 6. Public KQL repositories
 
 | Repository | URL | What it supports |
 |---|---|---|
@@ -146,8 +175,13 @@ The detect.fyi URL returned HTTP 403 to curl on the first research attempt while
 | ml58158 defender-xdr-advanced-hunting | https://github.com/ml58158/defender-xdr-advanced-hunting | Schema dataset and notes on the in-portal TableDocumentation API that exposes full ActionType enumerations |
 | lawndoc AdvancedHuntingQueries | https://github.com/lawndoc/AdvancedHuntingQueries | Additional advanced hunting query collection with tenant hotlinks |
 | reprise99 Sentinel-Queries | https://github.com/reprise99/Sentinel-Queries | KQL query patterns; Sentinel-first, verify table names before use in Defender XDR |
+| LearningKijo KQL | https://github.com/LearningKijo/KQL | MDE, MDO, MDI, and XDR hunting queries mapped to Microsoft Security blog posts, plus KQL effective-use guides: externaldata IoCs, NRT custom detections, MFA fatigue, QR code and OAuth hunting |
+| benscha KQLAdvancedHunting | https://github.com/benscha/KQLAdvancedHunting | Large modern detection pack: token and session theft, ClickFix, AI agent and MCP inventory, EWS usage, Tailscale pivoting, OAuth evaluation, stealer staging, TVM evidence, Linux and macOS hunts |
+| cyb3rmik3 KQL threat hunting queries | https://github.com/cyb3rmik3/KQL-threat-hunting-queries | Threat hunting and detection queries: RMM via ProcessVersionInfoCompanyName, DNS and HTTP and SSL inspection events, RDP artifacts, WSL abuse, rclone, CVE hunts, URL redirector analysis, XSPM and MDVM queries |
+| cyb3rmik3 MDE DFIR Resources | https://github.com/cyb3rmik3/MDE-DFIR-Resources | Curated DFIR resource list: Bert-Jan IR series, Live Response, KAPE with MDE, THOR Cloud, Velociraptor, KustoHawk, forensic collectors |
+| cyb3rmik3 Hunting Lists | https://github.com/cyb3rmik3/Hunting-Lists | Externaldata lists used by the above queries: netcraft TLDs and RMM software catalog |
 
-## 6. Install and uninstall command references
+## 7. Install and uninstall command references
 
 | Source | URL | What it supports |
 |---|---|---|
@@ -155,9 +189,11 @@ The detect.fyi URL returned HTTP 403 to curl on the first research attempt while
 | winget uninstall | https://learn.microsoft.com/en-us/windows/package-manager/winget/uninstall | `winget uninstall` syntax, `--id`, `--silent`, `--exact` options |
 | winget install | https://learn.microsoft.com/en-us/windows/package-manager/winget/install | `winget install` syntax and options for install-command queries |
 
-## 7. Coverage notes
+## 8. Coverage notes
 
-- Microsoft Learn documents table columns but not per-table ActionType enumerations. Its table pages state that ActionType details live in the in-portal schema reference. Verified ActionType values in `research/RESEARCH_BRIEF.md` come from official sample queries, Tech Community posts, and public query repositories.
-- No X post is cited in this directory. X did not serve post text without a login during this pass, so no X URL met the fetch-and-verify requirement.
+- Microsoft Learn documents table columns but not per-table ActionType enumerations. Its table pages state that ActionType details live in the in-portal schema reference. Verified ActionType values in `research/RESEARCH_BRIEF.md` come from official sample queries, Tech Community posts, Microsoft Security blog posts, and public query repositories.
+- X posts are now included in Section 4. They were selected because they are referenced by public KQL queries or carry IR tradecraft, were read through the fxtwitter status API, and their x.com status pages returned HTTP 200.
+- Several popular repositories mix Sentinel and Defender XDR syntax. Queries in LearningKijo, benscha, and cyb3rmik3 use `TimeGenerated` in Defender-labelled sections, and some use older risk columns. Re-platform them to `Timestamp` and re-check columns against `schema/xdr_tables.json`.
 - The Microsoft repository is archived. Use it for query shape and join patterns, then re-check table names, columns, and ActionType values against the current schema before adapting anything.
 - Preview and beta surfaces, including TVM evidence tables and Entra sign-in table names, change on a short cadence. Verify them in the tenant before turning any query into a detection.
+- The externaldata CSV lists hosted in cyb3rmik3/Hunting-Lists, LearningKijo/KQL, and benscha/KQLAdvancedHunting are live raw GitHub URLs. Treat them as untrusted input for hunting only, not for custom detections, and review their contents before use.

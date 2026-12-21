@@ -32,7 +32,7 @@ REQUIRED_FILES = [
 
 SCAN_SUFFIXES = {".md", ".kql"}
 SKIP_DIRS = {".git", "__pycache__"}
-REFERENCE_DOCS = ("QUERY_INDEX.md", "MITRE_COVERAGE.md")
+REFERENCE_DOCS = ("QUERY_INDEX.md", "MITRE_COVERAGE.md", "QUERY_PROGRESSION.md")
 MAX_DETAIL_LINES = 25
 
 LINK_RE = re.compile(r"!?\[[^\]]*\]\(([^)]+)\)")
@@ -206,6 +206,35 @@ def collect_query_ids() -> list[str]:
     return sorted(set(ids))
 
 
+def check_generated_docs(results: list) -> None:
+    try:
+        sys.path.insert(0, str(SCRIPTS))
+        import generate_docs  # type: ignore
+
+        files = generate_docs.load_queries(ROOT)
+        expected = {
+            "docs/QUERY_INDEX.md": generate_docs.render_query_index(files),
+            "docs/MITRE_COVERAGE.md": generate_docs.render_mitre_coverage(files),
+            "docs/QUERY_PROGRESSION.md": generate_docs.render_query_progression(files),
+            "kql/README.md": generate_docs.render_kql_readme(files),
+        }
+    except Exception as exc:  # noqa: BLE001
+        results.append(("FAIL", "Generated docs freshness", f"could not render expected docs: {exc}", []))
+        return
+    finally:
+        if sys.path and sys.path[0] == str(SCRIPTS):
+            sys.path.pop(0)
+    stale: list[str] = []
+    for rel_name, content in expected.items():
+        path = ROOT / rel_name
+        if not path.is_file() or path.read_text(encoding="utf-8") != content:
+            stale.append(rel_name)
+    if stale:
+        results.append(("FAIL", "Generated docs freshness", f"stale files: {', '.join(stale)}; run python scripts/generate_docs.py", []))
+    else:
+        results.append(("PASS", "Generated docs freshness", "QUERY_INDEX.md, MITRE_COVERAGE.md, QUERY_PROGRESSION.md, and kql/README.md match generator output", []))
+
+
 def check_reference_docs(results: list) -> None:
     try:
         ids = collect_query_ids()
@@ -244,6 +273,7 @@ def main() -> int:
     results: list[tuple[str, str, str, list[str]]] = []
     check_required_files(results)
     check_validator(results)
+    check_generated_docs(results)
     check_ascii_punctuation(results)
     check_markdown_links(results)
     check_reference_docs(results)

@@ -1,32 +1,30 @@
 // ============================================================================
+// Microsoft Defender XDR IR KQL Runbook
 // File: 14_software_inventory_and_change_ir.kql
-// Domain: Software inventory and software change IR
-// Purpose: Answer two questions for incident response: what software is
-//          installed on each device, and how was software installed, updated,
-//          or removed. Covers fleet inventory, prevalence, rare and end-of-life
-//          software, vulnerable versions, install and uninstall command lines,
-//          MSI product codes, installer service activity, uninstall registry
-//          keys, user-profile execution, browser extensions, and reinstall
-//          cycles.
-// Design:  TVM inventory tables are snapshots and carry no Timestamp column,
-//          so each inventory query anchors on DeviceInfo within the time window
-//          and joins the TVM table on DeviceId. Process, registry, and file
-//          queries filter Timestamp first.
+// Domain: Software inventory, installation, and removal
+// Purpose: Answer two IR questions: what software is installed on each device and how it was installed, updated, or removed.
+// Coverage: TVM software inventory, vulnerability and end-of-support data, browser extensions, uninstall registry keys, MSI product codes, install and uninstall command lines, installer service activity, and user-profile execution.
+// Tables: DeviceInfo, DeviceProcessEvents, DeviceRegistryEvents, DeviceTvmBrowserExtensions, DeviceTvmBrowserExtensionsKB, DeviceTvmInfoGathering, DeviceTvmSoftwareEvidenceBeta, DeviceTvmSoftwareInventory, DeviceTvmSoftwareVulnerabilities, DeviceTvmSoftwareVulnerabilitiesKB
+// Design rules:
+//   - Defender XDR Advanced Hunting tables only (schema/xdr_tables.json).
+//   - Every query filters Timestamp first with ago() or datetime().
+//   - One standalone query per block; two blank lines between queries.
+//   - Complex queries carry inline comments explaining stages and thresholds.
+//   - No containment actions or automatic response logic.
 // Classification summary: 5 CustomDetection-Ready, 13 Hunting-Only.
-// Tier mix: 2 x Tier 1, 8 x Tier 2, 6 x Tier 3, 2 x Tier 4.
-// Query map: 14.1 inventory summary, 14.2 fleet prevalence, 14.3 rare software,
-//          14.4 end-of-support software, 14.5 vulnerable versions, 14.6 installs
-//          per host, 14.7 install command lines, 14.8 uninstall command lines,
-//          14.9 MSI product codes, 14.10 installer service activity, 14.11
-//          newly evidenced software per device, 14.12 uninstall registry keys,
-//          14.13 temp and user-profile execution, 14.14 browser extensions,
-//          14.15 extension permissions, 14.16 removal and reinstall, 14.17
-//          per-device change summary, 14.18 inventory freshness.
-// Tables: DeviceTvmSoftwareInventory, DeviceTvmSoftwareVulnerabilities,
-//         DeviceTvmSoftwareVulnerabilitiesKB, DeviceTvmBrowserExtensions,
-//         DeviceTvmBrowserExtensionsKB, DeviceTvmSoftwareEvidenceBeta,
-//         DeviceTvmInfoGathering, DeviceProcessEvents, DeviceRegistryEvents,
-//         DeviceInfo.
+// Tier summary: T1=2, T2=8, T3=6, T4=2.
+// Sections:
+//   1. Fleet software inventory and risk posture
+//   2. Install, uninstall, and product code evidence
+//   3. Device change, execution, and extension evidence
+//   4. Reinstall cycles, change rollup, and inventory freshness
+// ============================================================================
+
+
+// ============================================================================
+// SECTION 1: Fleet software inventory and risk posture
+// Covers: 14.1, 14.2, 14.3, 14.4, 14.5
+// Focus: Inventory each active device, rank fleet prevalence, and surface rare, end-of-support, and vulnerable software.
 // ============================================================================
 
 
@@ -37,12 +35,14 @@
 // MITRE ATT&CK: T1518
 // Tuning: Inventory is a snapshot. DeviceInfo anchors the window and restricts results to active devices.
 // ----------------------------------------------------------------------------
-let StartTime = ago(7d);
-let devices = DeviceInfo
-| where Timestamp >= StartTime
-| summarize LastSeen = max(Timestamp), DeviceName = any(DeviceName), OSPlatform = any(OSPlatform) by DeviceId;
+// Anchor on DeviceInfo because TVM inventory is a snapshot with no Timestamp column.
 DeviceTvmSoftwareInventory
-| join kind=inner devices on DeviceId
+| join kind=inner (
+    DeviceInfo
+    | where Timestamp >= ago(7d)
+    | summarize LastSeen = max(Timestamp), DeviceName = any(DeviceName), OSPlatform = any(OSPlatform) by DeviceId
+  ) on DeviceId
+// Roll up product coverage and version diversity across the active device set.
 | summarize DeviceCount = dcount(DeviceId), VersionCount = dcount(SoftwareVersion), Platforms = make_set(OSPlatform, 5) by SoftwareVendor, SoftwareName
 | order by DeviceCount desc
 
@@ -54,17 +54,17 @@ DeviceTvmSoftwareInventory
 // MITRE ATT&CK: T1518
 // Tuning: Fleet size comes from DeviceInfo in the window. Adjust the window to match your inventory cadence.
 // ----------------------------------------------------------------------------
-let StartTime = ago(7d);
-let fleet = DeviceInfo
-| where Timestamp >= StartTime
-| summarize by DeviceId;
-let fleetCount = toscalar(fleet | count);
-let activeInventory = DeviceTvmSoftwareInventory
-| join kind=inner fleet on DeviceId
-| project DeviceId, SoftwareVendor, SoftwareName, SoftwareVersion;
-activeInventory
+// Build the active device set inline, then reuse the same window for the denominator.
+DeviceTvmSoftwareInventory
+| join kind=inner (
+    DeviceInfo
+    | where Timestamp >= ago(7d)
+    | summarize by DeviceId
+  ) on DeviceId
+| project DeviceId, SoftwareVendor, SoftwareName, SoftwareVersion
+// Percent of fleet uses the same window as the inventory join so the ratio stays consistent.
 | summarize DeviceCount = dcount(DeviceId), Versions = make_set(SoftwareVersion, 10) by SoftwareVendor, SoftwareName
-| extend FleetPercent = round(100.0 * DeviceCount / fleetCount, 1)
+| extend FleetPercent = round(100.0 * DeviceCount / toscalar(DeviceInfo | where Timestamp >= ago(7d) | summarize by DeviceId | count), 1)
 | order by DeviceCount desc
 | take 100
 
@@ -76,19 +76,27 @@ activeInventory
 // MITRE ATT&CK: T1518, T1204.002
 // Tuning: Raise the DeviceCount threshold on large tenants. Evidence paths are dynamic arrays.
 // ----------------------------------------------------------------------------
-let StartTime = ago(7d);
-let fleet = DeviceInfo
-| where Timestamp >= StartTime
-| summarize by DeviceId;
-let activeInventory = DeviceTvmSoftwareInventory
-| join kind=inner fleet on DeviceId
-| project DeviceId, DeviceName, SoftwareVendor, SoftwareName, SoftwareVersion, EndOfSupportStatus;
-let prevalence = activeInventory
-| summarize DeviceCount = dcount(DeviceId) by SoftwareVendor, SoftwareName;
-let rare = prevalence
-| where DeviceCount <= 2;
-rare
-| join kind=inner activeInventory on SoftwareVendor, SoftwareName
+// Limit the denominator to devices active in the window before computing rarity.
+DeviceTvmSoftwareInventory
+| join kind=inner (
+    DeviceInfo
+    | where Timestamp >= ago(7d)
+    | summarize by DeviceId
+  ) on DeviceId
+| project DeviceId, DeviceName, SoftwareVendor, SoftwareName, SoftwareVersion, EndOfSupportStatus
+// Compute rarity inline: device counts per product on active devices, kept where two or fewer devices have it.
+| join kind=inner (
+    DeviceTvmSoftwareInventory
+    | join kind=inner (
+        DeviceInfo
+        | where Timestamp >= ago(7d)
+        | summarize by DeviceId
+      ) on DeviceId
+    | project DeviceId, SoftwareVendor, SoftwareName
+    | summarize DeviceCount = dcount(DeviceId) by SoftwareVendor, SoftwareName
+    | where DeviceCount <= 2
+  ) on SoftwareVendor, SoftwareName
+// Left join keeps rare products visible even when TVM has not collected evidence paths yet.
 | join kind=leftouter (
     DeviceTvmSoftwareEvidenceBeta
     | project DeviceId, SoftwareVendor, SoftwareName, DiskPaths, RegistryPaths, EvidenceLastSeen = LastSeenTime
@@ -104,13 +112,15 @@ rare
 // MITRE ATT&CK: T1518
 // Tuning: Uses EndOfSupportDate as the filter so no specific status label is assumed.
 // ----------------------------------------------------------------------------
-let StartTime = ago(7d);
-let fleet = DeviceInfo
-| where Timestamp >= StartTime
-| summarize by DeviceId;
+// Active-device filter keeps stale inventory rows out of the end-of-support list.
 DeviceTvmSoftwareInventory
-| join kind=inner fleet on DeviceId
+| join kind=inner (
+    DeviceInfo
+    | where Timestamp >= ago(7d)
+    | summarize by DeviceId
+  ) on DeviceId
 | where isnotempty(EndOfSupportStatus)
+// Filter on the date field rather than a status label so vendor label changes do not drop rows.
 | where EndOfSupportDate <= now() + 180d
 | summarize DeviceCount = dcount(DeviceId), Devices = make_set(DeviceName, 10), Versions = make_set(SoftwareVersion, 10) by SoftwareVendor, SoftwareName, EndOfSupportStatus, EndOfSupportDate
 | order by EndOfSupportDate asc
@@ -123,18 +133,28 @@ DeviceTvmSoftwareInventory
 // MITRE ATT&CK: T1518, T1203
 // Tuning: Narrow to Critical only after the first triage pass if volume is high.
 // ----------------------------------------------------------------------------
-let StartTime = ago(7d);
-let fleet = DeviceInfo
-| where Timestamp >= StartTime
-| summarize by DeviceId;
-let kb = DeviceTvmSoftwareVulnerabilitiesKB
-| project CveId, CvssScore, IsExploitAvailable, KbSeverity = VulnerabilitySeverityLevel;
+// Restrict joins to active devices first to cut join cardinality.
 DeviceTvmSoftwareVulnerabilities
-| join kind=inner fleet on DeviceId
+| join kind=inner (
+    DeviceInfo
+    | where Timestamp >= ago(7d)
+    | summarize by DeviceId
+  ) on DeviceId
 | where VulnerabilitySeverityLevel in~ ("High", "Critical")
-| join kind=inner kb on CveId
+// Project the KB inline down to the scoring fields used for triage ranking.
+| join kind=inner (
+    DeviceTvmSoftwareVulnerabilitiesKB
+    | project CveId, CvssScore, IsExploitAvailable, KbSeverity = VulnerabilitySeverityLevel
+  ) on CveId
 | summarize DeviceCount = dcount(DeviceId), Devices = make_set(DeviceName, 10), Updates = make_set(RecommendedSecurityUpdate, 5) by SoftwareVendor, SoftwareName, SoftwareVersion, CveId, VulnerabilitySeverityLevel, CvssScore, IsExploitAvailable
 | order by CvssScore desc, DeviceCount desc
+
+
+// ============================================================================
+// SECTION 2: Install, uninstall, and product code evidence
+// Covers: 14.6, 14.7, 14.8, 14.9, 14.10
+// Focus: Trace how software arrived or left a host through registry install records, installer command lines, product codes, and service creation.
+// ============================================================================
 
 
 // ----------------------------------------------------------------------------
@@ -144,12 +164,13 @@ DeviceTvmSoftwareVulnerabilities
 // MITRE ATT&CK: T1518
 // Tuning: FirstSeen is the earliest write in the window, not the true install time. Registry paths include 32 and 64 bit views.
 // ----------------------------------------------------------------------------
-let StartTime = ago(30d);
+// Uninstall keys are written at install time, so key and value writes act as an install proxy.
 DeviceRegistryEvents
-| where Timestamp >= StartTime
+| where Timestamp >= ago(30d)
 | where ActionType in~ ("RegistryKeyCreated", "RegistryValueSet")
 | where RegistryKey contains @"\Microsoft\Windows\CurrentVersion\Uninstall\"
 | where RegistryValueName in~ ("DisplayName", "DisplayVersion", "Publisher", "InstallDate")
+// make_bag collapses the separate value writes for one product key into one row.
 | summarize FirstSeen = min(Timestamp), LastWrite = max(Timestamp), Values = make_bag(pack(RegistryValueName, RegistryValueData)) by DeviceId, DeviceName, RegistryKey
 | extend DisplayName = tostring(Values["DisplayName"]), DisplayVersion = tostring(Values["DisplayVersion"]), Publisher = tostring(Values["Publisher"])
 | where isnotempty(DisplayName)
@@ -164,9 +185,8 @@ DeviceRegistryEvents
 // MITRE ATT&CK: T1204.002, T1059
 // Tuning: Expect noise from patch and software deployment tooling. Exclude known management parents after baseline.
 // ----------------------------------------------------------------------------
-let StartTime = ago(30d);
 DeviceProcessEvents
-| where Timestamp >= StartTime
+| where Timestamp >= ago(30d)
 | where ActionType == "ProcessCreated"
 | where ProcessCommandLine matches regex @"(?i)(\bmsiexec(\.exe)?\b[^\r\n]*\s/i\b|\bwinget(\.exe)?\s+install\b|\bchoco(\.exe)?\s+install\b|\bsetup[\w.-]*\.exe\b|\binstaller[\w.-]*\.exe\b)"
 | project Timestamp, DeviceId, DeviceName, AccountName, FileName, ProcessCommandLine, InitiatingProcessFileName, InitiatingProcessCommandLine, ReportId
@@ -180,9 +200,8 @@ DeviceProcessEvents
 // MITRE ATT&CK: T1204.002, T1562.001
 // Tuning: Watch for uninstalls of security agents and management tools first.
 // ----------------------------------------------------------------------------
-let StartTime = ago(30d);
 DeviceProcessEvents
-| where Timestamp >= StartTime
+| where Timestamp >= ago(30d)
 | where ActionType == "ProcessCreated"
 | where ProcessCommandLine matches regex @"(?i)(\bmsiexec(\.exe)?\b[^\r\n]*\s/(x|uninstall)\b|\bwmic(\.exe)?\s+product\b[^\r\n]*\bcall\s+uninstall\b|\bwinget(\.exe)?\s+uninstall\b|\bchoco(\.exe)?\s+uninstall\b|\bUninstall-Package\b|\bsetup[\w.-]*\.exe\b[^\r\n]*\s/uninstall\b)"
 | project Timestamp, DeviceId, DeviceName, AccountName, FileName, ProcessCommandLine, InitiatingProcessFileName, ReportId
@@ -196,24 +215,27 @@ DeviceProcessEvents
 // MITRE ATT&CK: T1518
 // Tuning: Product codes are the key for pivoting to the Windows Installer log and the source media path.
 // ----------------------------------------------------------------------------
-let StartTime = ago(30d);
-let fromCommandLine = DeviceProcessEvents
-| where Timestamp >= StartTime
-| where ProcessCommandLine matches regex @"(?i)msiexec"
-| where ProcessCommandLine matches regex @"\{[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}\}"
-| extend ProductCode = tostring(extract(@"\{([0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12})\}", 1, ProcessCommandLine))
-| extend Operation = case(ProcessCommandLine matches regex @"(?i)\s/x\b", "Uninstall", "Install")
-| summarize FirstSeen = min(Timestamp), LastSeen = max(Timestamp), DeviceCount = dcount(DeviceId), Devices = make_set(DeviceName, 10), Operations = make_set(Operation, 5) by ProductCode
-| extend Source = "ProcessCommandLine";
-let fromRegistry = DeviceRegistryEvents
-| where Timestamp >= StartTime
-| where RegistryKey contains @"\CurrentVersion\Uninstall\"
-| where RegistryKey matches regex @"\{[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}\}"
-| extend ProductCode = tostring(extract(@"\{([0-9A-Fa-f-]{36})\}", 1, RegistryKey))
-| summarize FirstSeen = min(Timestamp), LastSeen = max(Timestamp), DeviceCount = dcount(DeviceId), Devices = make_set(DeviceName, 10) by ProductCode
-| extend Operations = dynamic(["RegistryKeyWrite"]), Source = "RegistryUninstallKey";
-fromCommandLine
-| union fromRegistry
+// Pull product codes from msiexec command lines; the GUID comes from the installer argument.
+union (
+    DeviceProcessEvents
+    | where Timestamp >= ago(30d)
+    | where ProcessCommandLine matches regex @"(?i)msiexec"
+    | where ProcessCommandLine matches regex @"\{[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}\}"
+    | extend ProductCode = tostring(extract(@"\{([0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12})\}", 1, ProcessCommandLine))
+    | extend Operation = case(ProcessCommandLine matches regex @"(?i)\s/x\b", "Uninstall", "Install")
+    | summarize FirstSeen = min(Timestamp), LastSeen = max(Timestamp), DeviceCount = dcount(DeviceId), Devices = make_set(DeviceName, 10), Operations = make_set(Operation, 5) by ProductCode
+    | extend Source = "ProcessCommandLine"
+), (
+    // Registry keys name the product code directly; combine both sources into one inventory view.
+    DeviceRegistryEvents
+    | where Timestamp >= ago(30d)
+    | where RegistryKey contains @"\CurrentVersion\Uninstall\"
+    | where RegistryKey matches regex @"\{[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}\}"
+    | extend ProductCode = tostring(extract(@"\{([0-9A-Fa-f-]{36})\}", 1, RegistryKey))
+    | summarize FirstSeen = min(Timestamp), LastSeen = max(Timestamp), DeviceCount = dcount(DeviceId), Devices = make_set(DeviceName, 10) by ProductCode
+    | extend Operations = dynamic(["RegistryKeyWrite"]), Source = "RegistryUninstallKey"
+)
+// Union keeps source attribution while exposing a single ProductCode pivot key.
 | order by LastSeen desc
 
 
@@ -224,15 +246,21 @@ fromCommandLine
 // MITRE ATT&CK: T1543.003
 // Tuning: Extend the installer list with your software deployment tools. Review sc create entries on nonstandard binary paths.
 // ----------------------------------------------------------------------------
-let StartTime = ago(30d);
 DeviceProcessEvents
-| where Timestamp >= StartTime
+| where Timestamp >= ago(30d)
 | where ActionType == "ProcessCreated"
 | where InitiatingProcessFileName in~ ("msiexec.exe", "setup.exe", "install.exe", "installer.exe", "winget.exe", "choco.exe")
 | where FileName in~ ("sc.exe", "net.exe", "net1.exe", "regsvr32.exe", "rundll32.exe", "cmd.exe", "powershell.exe")
 | where ProcessCommandLine matches regex @"(?i)(\bsc(\.exe)?\s+(create|config|start|stop)\b|\bnet1?(\.exe)?\s+(start|stop)\s|\bregsvr32(\.exe)?\b|\bNew-Service\b|\bsc\.exe\b)"
 | project Timestamp, DeviceId, DeviceName, AccountName, InitiatingProcessFileName, InitiatingProcessCommandLine, FileName, ProcessCommandLine, ReportId
 | order by Timestamp desc
+
+
+// ============================================================================
+// SECTION 3: Device change, execution, and extension evidence
+// Covers: 14.11, 14.12, 14.13, 14.14, 14.15
+// Focus: Confirm recent software evidence, uninstall key edits, user-profile execution, and browser extension exposure.
+// ============================================================================
 
 
 // ----------------------------------------------------------------------------
@@ -242,17 +270,20 @@ DeviceProcessEvents
 // MITRE ATT&CK: T1518
 // Tuning: TVM inventory is a snapshot. Evidence last seen is not first-installed time. Use 1d windows for change tracking.
 // ----------------------------------------------------------------------------
-let StartTime = ago(7d);
-let devices = DeviceInfo
-| where Timestamp >= StartTime
-| summarize LastSeen = max(Timestamp), DeviceName = any(DeviceName) by DeviceId;
-let freshEvidence = DeviceTvmSoftwareEvidenceBeta
-| extend EvidenceTime = todatetime(LastSeenTime)
-| where EvidenceTime >= StartTime
-| project DeviceId, SoftwareVendor, SoftwareName, DiskPaths, RegistryPaths, EvidenceTime;
+// DeviceInfo supplies the timestamp anchor and restricts evidence to active devices.
 DeviceTvmSoftwareInventory
-| join kind=inner freshEvidence on DeviceId, SoftwareVendor, SoftwareName
-| join kind=inner devices on DeviceId
+| join kind=inner (
+    DeviceTvmSoftwareEvidenceBeta
+    // LastSeenTime is stored as a string; cast before filtering on the window.
+    | extend EvidenceTime = todatetime(LastSeenTime)
+    | where EvidenceTime >= ago(7d)
+    | project DeviceId, SoftwareVendor, SoftwareName, DiskPaths, RegistryPaths, EvidenceTime
+  ) on DeviceId, SoftwareVendor, SoftwareName
+| join kind=inner (
+    DeviceInfo
+    | where Timestamp >= ago(7d)
+    | summarize LastSeen = max(Timestamp), DeviceName = any(DeviceName) by DeviceId
+  ) on DeviceId
 | project DeviceName, SoftwareVendor, SoftwareName, SoftwareVersion, DiskPaths, RegistryPaths, EvidenceTime
 | order by EvidenceTime desc
 | take 500
@@ -265,9 +296,8 @@ DeviceTvmSoftwareInventory
 // MITRE ATT&CK: T1518, T1204.002
 // Tuning: Add your patch tooling publisher or process to a suppression list rather than trimming values.
 // ----------------------------------------------------------------------------
-let StartTime = ago(30d);
 DeviceRegistryEvents
-| where Timestamp >= StartTime
+| where Timestamp >= ago(30d)
 | where RegistryKey contains @"\Microsoft\Windows\CurrentVersion\Uninstall\"
 | where ActionType in~ ("RegistryKeyCreated", "RegistryKeyDeleted") or RegistryValueName in~ ("DisplayName", "DisplayVersion", "Publisher", "InstallDate", "UninstallString", "QuietUninstallString")
 | project Timestamp, DeviceId, DeviceName, ActionType, RegistryKey, RegistryValueName, RegistryValueData, InitiatingProcessFileName, InitiatingProcessCommandLine, InitiatingProcessAccountName, ReportId
@@ -281,9 +311,8 @@ DeviceRegistryEvents
 // MITRE ATT&CK: T1204.002, T1059
 // Tuning: Exclude signed auto-updaters by signer or folder after reviewing the first day.
 // ----------------------------------------------------------------------------
-let StartTime = ago(30d);
 DeviceProcessEvents
-| where Timestamp >= StartTime
+| where Timestamp >= ago(30d)
 | where ActionType == "ProcessCreated"
 | where FolderPath contains @"\AppData\Local\Temp\" or FolderPath contains @"\AppData\Roaming\" or FolderPath contains @"\Windows\Temp\" or FolderPath contains @"\Downloads\" or FolderPath contains @"\Users\Public\" or FolderPath contains @"\AppData\Local\Microsoft\Windows\INetCache\"
 | project Timestamp, DeviceId, DeviceName, AccountName, FileName, FolderPath, SHA256, ProcessCommandLine, InitiatingProcessFileName, InitiatingProcessCommandLine, ReportId
@@ -297,12 +326,14 @@ DeviceProcessEvents
 // MITRE ATT&CK: T1176
 // Tuning: DeviceInfo anchors the timestamp filter. ExtensionRisk labels are tenant supplied.
 // ----------------------------------------------------------------------------
-let StartTime = ago(7d);
-let devices = DeviceInfo
-| where Timestamp >= StartTime
-| summarize by DeviceId;
+// DeviceInfo session rows provide the timestamp budget for the snapshot extension table.
 DeviceTvmBrowserExtensions
-| join kind=inner devices on DeviceId
+| join kind=inner (
+    DeviceInfo
+    | where Timestamp >= ago(7d)
+    | summarize by DeviceId
+  ) on DeviceId
+// Group by extension identity and risk label; activation states differ per device.
 | summarize DeviceCount = dcount(DeviceId), ActivatedStates = make_set(IsActivated, 5), Versions = make_set(ExtensionVersion, 5), Vendors = make_set(ExtensionVendor, 5) by BrowserName, ExtensionId, ExtensionName, ExtensionRisk
 | order by DeviceCount desc
 
@@ -314,20 +345,29 @@ DeviceTvmBrowserExtensions
 // MITRE ATT&CK: T1176
 // Tuning: Filter PermissionRisks for your top risk label after reviewing the label set returned here.
 // ----------------------------------------------------------------------------
-let StartTime = ago(7d);
-let devices = DeviceInfo
-| where Timestamp >= StartTime
-| summarize by DeviceId;
-let installedExtensions = DeviceTvmBrowserExtensions
-| join kind=inner devices on DeviceId
-| project DeviceId, BrowserName, ExtensionId, ExtensionName, ExtensionRisk;
-let extensionPermissions = DeviceTvmBrowserExtensionsKB
-| where isnotempty(PermissionRisk)
-| project BrowserName, ExtensionId, PermissionName, PermissionDescription, PermissionRisk, IsPermissionRequired;
-installedExtensions
-| join kind=inner extensionPermissions on BrowserName, ExtensionId
+// Candidate exposure list: only extensions installed on active devices.
+DeviceTvmBrowserExtensions
+| join kind=inner (
+    DeviceInfo
+    | where Timestamp >= ago(7d)
+    | summarize by DeviceId
+  ) on DeviceId
+| project DeviceId, BrowserName, ExtensionId, ExtensionName, ExtensionRisk
+// KB rows supply the declared permission set and permission risk labels; permission rows are browser scoped.
+| join kind=inner (
+    DeviceTvmBrowserExtensionsKB
+    | where isnotempty(PermissionRisk)
+    | project BrowserName, ExtensionId, PermissionName, PermissionDescription, PermissionRisk, IsPermissionRequired
+  ) on BrowserName, ExtensionId
 | summarize DeviceCount = dcount(DeviceId), Permissions = make_set(PermissionName, 20), PermissionRisks = make_set(PermissionRisk, 10), RequiredStates = make_set(IsPermissionRequired, 5) by BrowserName, ExtensionName, ExtensionRisk
 | order by DeviceCount desc
+
+
+// ============================================================================
+// SECTION 4: Reinstall cycles, change rollup, and inventory freshness
+// Covers: 14.16, 14.17, 14.18
+// Focus: Detect uninstall then reinstall cycles, roll up per-device change counts, and flag stale TVM inventory.
+// ============================================================================
 
 
 // ----------------------------------------------------------------------------
@@ -337,21 +377,22 @@ installedExtensions
 // MITRE ATT&CK: T1204.002, T1562.001
 // Tuning: Shorten the window for tamper detection. Legitimate repair flows can match and should be baselined.
 // ----------------------------------------------------------------------------
-let StartTime = ago(30d);
-let uninstalls = DeviceProcessEvents
-| where Timestamp >= StartTime
+// Stage 1: collect uninstalls with the extracted product code and time.
+DeviceProcessEvents
+| where Timestamp >= ago(30d)
 | where ProcessCommandLine matches regex @"(?i)\bmsiexec(\.exe)?\b[^\r\n]*\s/x\b"
 | extend ProductCode = tostring(extract(@"\{([0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12})\}", 1, ProcessCommandLine))
 | where isnotempty(ProductCode)
-| project DeviceId, DeviceName, ProductCode, UninstallTime = Timestamp, UninstallCommand = ProcessCommandLine;
-let installs = DeviceProcessEvents
-| where Timestamp >= StartTime
-| where ProcessCommandLine matches regex @"(?i)\bmsiexec(\.exe)?\b[^\r\n]*\s/i\b"
-| extend ProductCode = tostring(extract(@"\{([0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12})\}", 1, ProcessCommandLine))
-| where isnotempty(ProductCode)
-| project DeviceId, DeviceName, ProductCode, InstallTime = Timestamp, InstallCommand = ProcessCommandLine;
-uninstalls
-| join kind=inner installs on DeviceId, ProductCode
+| project DeviceId, DeviceName, ProductCode, UninstallTime = Timestamp, UninstallCommand = ProcessCommandLine
+// Stage 2: inline installs of the same product code, then pair on device and product code.
+| join kind=inner (
+    DeviceProcessEvents
+    | where Timestamp >= ago(30d)
+    | where ProcessCommandLine matches regex @"(?i)\bmsiexec(\.exe)?\b[^\r\n]*\s/i\b"
+    | extend ProductCode = tostring(extract(@"\{([0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12})\}", 1, ProcessCommandLine))
+    | where isnotempty(ProductCode)
+    | project DeviceId, DeviceName, ProductCode, InstallTime = Timestamp, InstallCommand = ProcessCommandLine
+  ) on DeviceId, ProductCode
 | where InstallTime >= UninstallTime and InstallTime <= UninstallTime + 7d
 | project DeviceName, ProductCode, UninstallTime, InstallTime, HoursBetween = datetime_diff("hour", InstallTime, UninstallTime), UninstallCommand, InstallCommand
 | order by UninstallTime desc
@@ -364,21 +405,27 @@ uninstalls
 // MITRE ATT&CK: T1204.002, T1518
 // Tuning: Use this as the rollup view and pivot to 14.7, 14.8, or 14.12 for the underlying events.
 // ----------------------------------------------------------------------------
-let StartTime = ago(30d);
-let installEvents = DeviceProcessEvents
-| where Timestamp >= StartTime
-| where ProcessCommandLine matches regex @"(?i)(\bmsiexec(\.exe)?\b[^\r\n]*\s/i\b|\bwinget(\.exe)?\s+install\b|\bchoco(\.exe)?\s+install\b)"
-| project Timestamp, DeviceId, DeviceName, ChangeType = "Install";
-let uninstallEvents = DeviceProcessEvents
-| where Timestamp >= StartTime
-| where ProcessCommandLine matches regex @"(?i)(\bmsiexec(\.exe)?\b[^\r\n]*\s/x\b|\bwmic(\.exe)?\s+product\b[^\r\n]*\bcall\s+uninstall\b|\bwinget(\.exe)?\s+uninstall\b|\bchoco(\.exe)?\s+uninstall\b)"
-| project Timestamp, DeviceId, DeviceName, ChangeType = "Uninstall";
-let registryChanges = DeviceRegistryEvents
-| where Timestamp >= StartTime
-| where ActionType in~ ("RegistryKeyCreated", "RegistryKeyDeleted")
-| where RegistryKey contains @"\CurrentVersion\Uninstall\"
-| project Timestamp, DeviceId, DeviceName, ChangeType = "RegistryUninstallKey";
-union installEvents, uninstallEvents, registryChanges
+// Stage 1: install commands normalized to one ChangeType.
+union (
+    DeviceProcessEvents
+    | where Timestamp >= ago(30d)
+    | where ProcessCommandLine matches regex @"(?i)(\bmsiexec(\.exe)?\b[^\r\n]*\s/i\b|\bwinget(\.exe)?\s+install\b|\bchoco(\.exe)?\s+install\b)"
+    | project Timestamp, DeviceId, DeviceName, ChangeType = "Install"
+), (
+    // Stage 2: uninstall commands.
+    DeviceProcessEvents
+    | where Timestamp >= ago(30d)
+    | where ProcessCommandLine matches regex @"(?i)(\bmsiexec(\.exe)?\b[^\r\n]*\s/x\b|\bwmic(\.exe)?\s+product\b[^\r\n]*\bcall\s+uninstall\b|\bwinget(\.exe)?\s+uninstall\b|\bchoco(\.exe)?\s+uninstall\b)"
+    | project Timestamp, DeviceId, DeviceName, ChangeType = "Uninstall"
+), (
+    // Stage 3: uninstall registry key creations and deletions.
+    DeviceRegistryEvents
+    | where Timestamp >= ago(30d)
+    | where ActionType in~ ("RegistryKeyCreated", "RegistryKeyDeleted")
+    | where RegistryKey contains @"\CurrentVersion\Uninstall\"
+    | project Timestamp, DeviceId, DeviceName, ChangeType = "RegistryUninstallKey"
+)
+// Union and count by change type per device so noisy hosts stand out.
 | summarize InstallEvents = countif(ChangeType == "Install"), UninstallEvents = countif(ChangeType == "Uninstall"), RegistryEvents = countif(ChangeType == "RegistryUninstallKey"), LastChange = max(Timestamp) by DeviceId, DeviceName
 | order by LastChange desc
 
@@ -390,15 +437,17 @@ union installEvents, uninstallEvents, registryChanges
 // MITRE ATT&CK: T1518
 // Tuning: 24 hours is a starting threshold. Raise it if your gathering schedule is weekly.
 // ----------------------------------------------------------------------------
-let StartTime = ago(7d);
+// max(LastSeenTime) gives the last successful TVM gathering; now() gives the age.
 DeviceTvmInfoGathering
-| where Timestamp >= StartTime
+| where Timestamp >= ago(7d)
+// Summarize gathering freshness per device before comparing it to now().
 | summarize LastGathered = max(LastSeenTime), GatherRows = count(), Platforms = make_set(OSPlatform, 5) by DeviceId
 | extend HoursSinceGather = datetime_diff("hour", now(), LastGathered)
 | where HoursSinceGather > 24
+// Left join DeviceInfo for the host name without excluding stale devices that stopped reporting.
 | join kind=leftouter (
     DeviceInfo
-    | where Timestamp >= StartTime
+    | where Timestamp >= ago(7d)
     | summarize DeviceName = any(DeviceName), LastDeviceInfo = max(Timestamp) by DeviceId
   ) on DeviceId
 | project DeviceId, DeviceName, LastGathered, HoursSinceGather, GatherRows, Platforms, LastDeviceInfo

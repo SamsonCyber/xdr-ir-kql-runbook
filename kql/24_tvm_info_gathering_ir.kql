@@ -1,0 +1,111 @@
+// ============================================================================
+// Microsoft Defender XDR IR KQL Runbook
+// File: 24_tvm_info_gathering_ir.kql
+// Domain: TVM information-gathering telemetry and field catalog
+// Purpose: Measure DeviceTvmInfoGathering coverage and field-key prevalence across the fleet, identify sparse telemetry gaps, and review field catalog metadata for security-relevant device configuration fields.
+// Coverage: Device reporting coverage, AdditionalFields key counts, per-field device and event prevalence, KB description and category enrichment, sparse or empty AdditionalFields gaps by platform and device, and security-relevant field review.
+// Tables: DeviceTvmInfoGathering, DeviceTvmInfoGatheringKB
+// Design rules:
+//   - Defender XDR Advanced Hunting tables only (schema/xdr_tables.json).
+//   - Every query filters Timestamp first with ago() or datetime().
+//   - DeviceTvmInfoGatheringKB is a lookup with no Timestamp and appears only inside inline join subqueries.
+//   - One standalone query per block; two blank lines between queries.
+//   - Complex queries carry inline comments explaining stages and thresholds.
+//   - No containment actions or automatic response logic.
+// Classification summary: 0 CustomDetection-Ready, 4 Hunting-Only.
+// Tier summary: T1=0, T2=3, T3=1, T4=0.
+// Sections:
+//   1. Telemetry coverage and field prevalence
+//   2. Telemetry gaps and security field review
+// ============================================================================
+
+
+// ============================================================================
+// SECTION 1: Telemetry coverage and field prevalence
+// Covers: 24.1, 24.2
+// Focus: Measure which devices report TVM information gathering, how many field keys they populate, and how common each catalog field is across the fleet.
+// ============================================================================
+
+
+// ----------------------------------------------------------------------------
+// Query 24.1 [Tier 2]: DeviceTvmInfoGathering coverage inventory per device
+// Classification: Hunting-Only
+// What it catches: Active devices with recent TVM information-gathering rows, their OS platform, and the number of present AdditionalFields keys.
+// MITRE ATT&CK: N/A (triage)
+// Tuning: Seven days covers one weekly gathering cycle; raise the window for devices with a slower check-in cadence.
+// ----------------------------------------------------------------------------
+DeviceTvmInfoGathering
+| where Timestamp >= ago(7d)
+// Count the keys present in AdditionalFields per row so devices with thin snapshots stand out.
+| extend FieldKeyCount = array_length(bag_keys(AdditionalFields))
+// Collapse to one row per device, keeping the latest Timestamp and the highest key count seen in the window.
+| summarize Timestamp = max(Timestamp), DeviceName = any(DeviceName), OSPlatform = any(OSPlatform), Rows = count(), FieldKeyCount = max(FieldKeyCount) by DeviceId
+| order by Timestamp asc
+
+
+// ----------------------------------------------------------------------------
+// Query 24.2 [Tier 3]: AdditionalFields field prevalence with KB description and categories
+// Classification: Hunting-Only
+// What it catches: Devices and events per AdditionalFields key, joined to the KB for description, categories, and data structure.
+// MITRE ATT&CK: N/A (triage)
+// Tuning: Field prevalence follows the keys returned in AdditionalFields. Re-run after KB updates to pick up new fields.
+// ----------------------------------------------------------------------------
+DeviceTvmInfoGathering
+| where Timestamp >= ago(7d)
+// Expand each AdditionalFields bag into one row per field key so field coverage can be counted.
+| mv-apply FieldName = bag_keys(AdditionalFields) to typeof(string)
+// Summarize device and event spread per field before the KB lookup.
+| summarize DeviceCount = dcount(DeviceId), EventCount = count(), LastSeen = max(Timestamp), SampleDevices = make_set(DeviceName, 5) by FieldName
+// KB join adds human-readable description, categories, and data structure for each field.
+| join kind=leftouter (
+    DeviceTvmInfoGatheringKB
+    | project FieldName, Description, Categories, DataStructure, IgId
+  ) on FieldName
+| project FieldName, DeviceCount, EventCount, LastSeen, SampleDevices, Description, Categories, DataStructure, IgId
+| order by DeviceCount desc
+
+
+// ============================================================================
+// SECTION 2: Telemetry gaps and security field review
+// Covers: 24.3, 24.4
+// Focus: Identify devices with empty or sparse AdditionalFields and review catalog description and category text for security-relevant fields.
+// ============================================================================
+
+
+// ----------------------------------------------------------------------------
+// Query 24.3 [Tier 2]: Devices with empty or sparse AdditionalFields on recent rows
+// Classification: Hunting-Only
+// What it catches: Devices whose recent TVM information-gathering rows carry two keys or fewer, grouped by OS platform and device name.
+// MITRE ATT&CK: N/A (triage)
+// Tuning: Sparse means two keys or fewer in the last 24 hours. Adjust the threshold after reviewing the normal key count from 24.1.
+// ----------------------------------------------------------------------------
+DeviceTvmInfoGathering
+| where Timestamp >= ago(1d)
+// Count present keys per row; an empty array means the device reported no gathered fields.
+| extend FieldKeyCount = array_length(bag_keys(AdditionalFields))
+| where FieldKeyCount <= 2
+// Group sparse rows by platform and device so telemetry gaps are visible per endpoint.
+| summarize SparseRows = count(), MinKeys = min(FieldKeyCount), LastSeen = max(Timestamp) by OSPlatform, DeviceId, DeviceName
+| order by SparseRows desc
+
+
+// ----------------------------------------------------------------------------
+// Query 24.4 [Tier 2]: Security-relevant field review using KB description and categories
+// Classification: Hunting-Only
+// What it catches: AdditionalFields keys present on recent devices whose KB description or categories reference security, secure boot, TPM, encryption, credential, firewall, or antivirus terms.
+// MITRE ATT&CK: N/A (triage)
+// Tuning: Description and category text filters are starting keywords; review the category set returned by 24.2 for your tenant before narrowing.
+// ----------------------------------------------------------------------------
+DeviceTvmInfoGathering
+| where Timestamp >= ago(7d)
+// Expand AdditionalFields keys and count recent devices reporting each field.
+| mv-apply FieldName = bag_keys(AdditionalFields) to typeof(string)
+| summarize DeviceCount = dcount(DeviceId), EventCount = count(), LastSeen = max(Timestamp) by FieldName
+// KB join carries description and categories so relevant fields are identified without hardcoding field names.
+| join kind=inner (
+    DeviceTvmInfoGatheringKB
+    | project FieldName, Description, Categories, DataStructure, IgId
+  ) on FieldName
+| where Description contains "security" or Description contains "secure boot" or Description contains "TPM" or Description contains "encryption" or Description contains "credential" or Description contains "firewall" or Description contains "antivirus" or tostring(Categories) contains "security"
+| project FieldName, DeviceCount, EventCount, LastSeen, Description, Categories, DataStructure, IgId
+| order by DeviceCount desc

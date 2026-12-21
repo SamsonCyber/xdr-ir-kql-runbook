@@ -1,0 +1,303 @@
+// ============================================================================
+// Microsoft Defender XDR IR KQL Runbook
+// File: 25_ir_scenario_gap_fill_ir.kql
+// Domain: Removable media, cryptomining, identity edge cases, cloud sharing, and Unix privilege abuse
+// Purpose: Close scenario gaps found by the master IR scenario coverage pass using Defender XDR Advanced Hunting.
+// Coverage: USB/PnP mount activity, cryptominer process command lines, mining pool and stratum network activity, HTML smuggling drops, DCSync and AS-REP roasting tooling, PIM role activation, device-code sign-in review, source-control SaaS activity, external sharing or anonymous links, mailbox delegation, service-principal credential additions, QR-code email lures, Unix privilege escalation commands, cloud or mailbox mass deletion, Conditional Access policy changes, and device enrollment or registration changes.
+// Tables: DeviceEvents, DeviceProcessEvents, DeviceNetworkEvents, DeviceFileEvents, CloudAppEvents, AADSignInEventsBeta, EntraIdSignInEvents, EmailEvents
+// Design rules:
+//   - Defender XDR Advanced Hunting tables only (schema/xdr_tables.json).
+//   - Every query filters Timestamp first with ago() or datetime().
+//   - One standalone query per block; two blank lines between queries.
+//   - Complex queries carry inline comments explaining stages and thresholds.
+//   - No containment actions or automatic response logic.
+// Classification summary: 6 CustomDetection-Ready, 11 Hunting-Only.
+// Tier summary: T1=0, T2=13, T3=4, T4=0.
+// Sections:
+//   1. Removable media, cryptomining, and HTML smuggling
+//   2. Credential and identity edge cases
+//   3. Cloud sharing, SaaS, mailbox, and QR lures
+//   4. Unix privilege escalation commands
+//   5. Cloud and identity control-plane changes
+// ============================================================================
+
+
+// ============================================================================
+// SECTION 1: Removable media, cryptomining, and HTML smuggling
+// Covers: 25.1, 25.2, 25.3, 25.4
+// Focus: Surface device-control events, miner execution and pool traffic, and browser-executable file smuggling that the core domain files do not directly isolate.
+// ============================================================================
+
+// ----------------------------------------------------------------------------
+// Query 25.1 [Tier 2]: USB, removable-media, and PnP device activity
+// Classification: CustomDetection-Ready
+// What it catches: Removable-media mounts and PnP device connection or disconnection events on endpoints.
+// MITRE ATT&CK: T1091, T1200
+// Tuning: Approved docking stations, keyboards, and removable backup drives create expected PnP events; baseline device names and vendor IDs before alerting. ActionType names are tenant and connector dependent; pin exact values with a 30-day ActionType probe.
+// ----------------------------------------------------------------------------
+DeviceEvents
+| where Timestamp >= ago(30d)
+| where ActionType in~ ("UsbDriveMounted", "UsbDriveUnmounted", "PnpDeviceConnected", "PnpDeviceDisconnected") or ActionType contains "Usb" or ActionType contains "Pnp"
+| project Timestamp, DeviceId, DeviceName, ActionType, FileName, FolderPath, RemoteDeviceName, AdditionalFields, InitiatingProcessFileName, InitiatingProcessCommandLine, ReportId
+
+
+// ----------------------------------------------------------------------------
+// Query 25.2 [Tier 2]: Cryptomining process command lines
+// Classification: CustomDetection-Ready
+// What it catches: Known miner process names and command lines using stratum, pool, donate-level, or mining algorithm arguments.
+// MITRE ATT&CK: T1496
+// Tuning: Exclude approved benchmarking or security-testing miners; verify the parent process, binary signature, and destination pool before escalating.
+// ----------------------------------------------------------------------------
+DeviceProcessEvents
+| where Timestamp >= ago(30d)
+| where FileName matches regex @"(?i)^(xmrig|minerd|cpuminer|nbminer|t-rex|phoenixminer|ethminer|gminer|lolminer|teamredminer|srbminer|rigel|xmr-stak|ccminer|bfgminer|cgminer)(\.exe)?$"
+    or ProcessCommandLine matches regex @"(?i)(stratum\+?(tcp|ssl)|--donate-level|--coin\s+[a-z0-9]+|--pool\s+\S+|--algo\s+(rx|randomx|ethash|kawpow|autolykos))"
+| project Timestamp, DeviceId, DeviceName, AccountName, FileName, FolderPath, ProcessCommandLine, ProcessUniqueId, InitiatingProcessFileName, InitiatingProcessCommandLine, SHA256, ReportId
+
+
+// ----------------------------------------------------------------------------
+// Query 25.3 [Tier 2]: Cryptomining pool and stratum network activity
+// Classification: CustomDetection-Ready
+// What it catches: Network connections to common mining pool ports or stratum-related endpoints from processes with miner names or mining arguments.
+// MITRE ATT&CK: T1496, T1071.001
+// Tuning: Confirm the process and destination pair; common proxy ports overlap with other software, so keep this paired with the process filter rather than alerting on port alone.
+// ----------------------------------------------------------------------------
+DeviceNetworkEvents
+| where Timestamp >= ago(30d)
+| where RemotePort in (3333, 3334, 3335, 4444, 5555, 7777, 8333, 9999, 14433, 14444, 18081, 18082, 20128, 20580, 20581, 20600, 21444, 3355, 3380)
+    or RemoteUrl matches regex @"(?i)(stratum\+?(tcp|ssl)|mining|pool\.)"
+| where InitiatingProcessFileName matches regex @"(?i)(xmrig|miner|minerd|cpuminer|nbminer|t-rex|phoenixminer|ethminer|gminer|lolminer|teamredminer|srbminer|rigel|xmr-stak|ccminer|bfgminer|cgminer)"
+    or InitiatingProcessCommandLine matches regex @"(?i)(stratum|mining|--pool|--algo)"
+| project Timestamp, DeviceId, DeviceName, ActionType, RemoteIP, RemotePort, RemoteUrl, LocalIP, LocalPort, InitiatingProcessFileName, InitiatingProcessCommandLine, InitiatingProcessAccountName, ReportId
+
+
+// ----------------------------------------------------------------------------
+// Query 25.4 [Tier 2]: HTML smuggling and browser-executable file drops
+// Classification: CustomDetection-Ready
+// What it catches: HTML, HTA, MHTML, SVG, and script-container files written into temp, download, or user-writable staging paths.
+// MITRE ATT&CK: T1566.001, T1204.002, T1027.006
+// Tuning: Browser caches and approved web exports can create HTML or SVG files; inspect FileOriginUrl, parent process, and immediate execution before escalating.
+// ----------------------------------------------------------------------------
+DeviceFileEvents
+| where Timestamp >= ago(30d)
+| where ActionType in~ ("FileCreated", "FileModified", "FileRenamed")
+| where FileName matches regex @"(?i)\.(html?|hta|mhtml|mht|svg|shtml|xhtml|wsf|jse|vbe|js|vbs)$"
+| where FolderPath contains @"\Temp\" or FolderPath contains @"\Downloads\" or FolderPath contains @"\AppData\" or FolderPath contains @"\Public\" or FolderPath contains @"\PerfLogs\" or FolderPath contains "/tmp/" or FolderPath contains "/var/tmp/"
+| project Timestamp, DeviceId, DeviceName, FileName, FolderPath, FileSize, SHA256, FileOriginUrl, FileOriginIP, InitiatingProcessFileName, InitiatingProcessCommandLine, ReportId
+
+
+// ============================================================================
+// SECTION 2: Credential and identity edge cases
+// Covers: 25.5, 25.6, 25.7, 25.8
+// Focus: Find directory replication and AS-REP tooling, privileged role activation changes, and device-code authentication flows.
+// ============================================================================
+
+// ----------------------------------------------------------------------------
+// Query 25.5 [Tier 2]: DCSync and directory replication tooling
+// Classification: CustomDetection-Ready
+// What it catches: Command lines associated with DCSync, secretsdump just-dc modes, directory replication, or DRS API abuse.
+// MITRE ATT&CK: T1003.006, T1021.002
+// Tuning: Directory synchronization and backup products can invoke replication APIs; allowlist known identities, servers, and maintenance windows.
+// ----------------------------------------------------------------------------
+DeviceProcessEvents
+| where Timestamp >= ago(30d)
+| where ProcessCommandLine matches regex @"(?i)(lsadump::dcsync|dcsync|secretsdump(\.py)?\s+.*(-just-dc|-just-dc-user)|replicating directory changes|drsuapi|dsreplicasync)" or FileName in~ ("secretsdump.py", "secretsdump.exe")
+| project Timestamp, DeviceId, DeviceName, AccountName, FileName, FolderPath, ProcessCommandLine, ProcessUniqueId, InitiatingProcessFileName, InitiatingProcessCommandLine, SHA256, ReportId
+
+
+// ----------------------------------------------------------------------------
+// Query 25.6 [Tier 2]: AS-REP roasting and Kerberos pre-authentication tooling
+// Classification: CustomDetection-Ready
+// What it catches: Rubeus, GetNPUsers, Kerbrute, and related command lines that request AS-REP hashes or enumerate users without pre-authentication.
+// MITRE ATT&CK: T1558.004, T1087.002
+// Tuning: Security assessments may run these tools; allowlist approved penetration-test windows and verify ticket-request volume or account targeting.
+// ----------------------------------------------------------------------------
+DeviceProcessEvents
+| where Timestamp >= ago(30d)
+| where FileName in~ ("rubeus.exe", "getnpusers.py", "kerbrute.exe", "kerbrute") or ProcessCommandLine matches regex @"(?i)(asreproast|as-rep|GetNPUsers|rubeus(\.exe)?\s+asreproast|kerbrute.*userenum|pre-auth)"
+| project Timestamp, DeviceId, DeviceName, AccountName, FileName, FolderPath, ProcessCommandLine, ProcessUniqueId, InitiatingProcessFileName, InitiatingProcessCommandLine, SHA256, ReportId
+
+
+// ----------------------------------------------------------------------------
+// Query 25.7 [Tier 3]: PIM or privileged-role activation and eligibility changes
+// Classification: Hunting-Only
+// What it catches: Cloud audit actions involving eligible roles, role activation, PIM, or privileged-role assignment and removal.
+// MITRE ATT&CK: T1098.003, T1078.004
+// Tuning: PIM operations are normal for administrators; compare the actor, target role, approval status, and source IP, and exclude approved break-glass accounts.
+// ----------------------------------------------------------------------------
+CloudAppEvents
+// PIM activation and role eligibility changes are privileged control-plane events.
+// Triage the actor, target role, approval path, and source address before escalation.
+| where Timestamp >= ago(30d)
+| where ActionType matches regex @"(?i)(eligible|activate|activation|pim|privileged identity|role.*assign|assign.*role|role.*remove|remove.*role)"
+| where IsAdminOperation == true or ActionType matches regex @"(?i)(eligible|activation|pim|privileged identity)"
+| project Timestamp, ActionType, Application, AccountDisplayName, AccountObjectId, ObjectName, ObjectType, IsAdminOperation, IPAddress, CountryCode, UserAgent, ReportId
+
+
+// ----------------------------------------------------------------------------
+// Query 25.8 [Tier 3]: Device-code and browserless authentication flow review
+// Classification: Hunting-Only
+// What it catches: Entra sign-ins whose authentication-processing details mention device-code flow; includes both Entra table generations.
+// MITRE ATT&CK: T1566.002, T1078.004
+// Tuning: Confirm the tenant text for device-code flow in AuthenticationProcessingDetails; field values vary by Entra table generation and may require a tenant probe.
+// ----------------------------------------------------------------------------
+// Device-code flows can appear in AuthenticationProcessingDetails rather than in the interactive requirement field.
+// Union both Entra table generations because tenants can expose either name during migration.
+union withsource = SourceTable
+    AADSignInEventsBeta,
+    EntraIdSignInEvents
+| where Timestamp >= ago(30d)
+| where tostring(AuthenticationProcessingDetails) matches regex @"(?i)device\s*code|devicecode"
+| project Timestamp, SourceTable, AccountUpn, Application, IPAddress, Country, UserAgent, ClientAppUsed, LogonType, AuthenticationRequirement, AuthenticationProcessingDetails, SessionId, ErrorCode, ReportId
+
+
+// ============================================================================
+// SECTION 3: Cloud sharing, SaaS, mailbox, and QR lures
+// Covers: 25.9, 25.10, 25.11, 25.12, 25.13
+// Focus: Find source-control activity, external sharing links, mailbox delegation changes, service-principal credentials, and QR-code lures that are not isolated elsewhere.
+// ============================================================================
+
+// ----------------------------------------------------------------------------
+// Query 25.9 [Tier 3]: Source-control and DevOps SaaS activity
+// Classification: Hunting-Only
+// What it catches: Cloud app activity from GitHub, GitLab, Bitbucket, or Azure DevOps, plus repository, pipeline, token, deploy-key, or secret actions.
+// MITRE ATT&CK: T1078.004, T1213.003
+// Tuning: Normal developers and CI systems generate many repository actions; filter by unusual account, IP, country, branch protection, deploy key, or secret access.
+// ----------------------------------------------------------------------------
+CloudAppEvents
+// Source-control events can appear under the SaaS application name or the action text.
+// Review unusual account, IP, country, repository, deploy-key, and secret-access combinations.
+| where Timestamp >= ago(30d)
+| where Application matches regex @"(?i)(github|gitlab|bitbucket|azure devops|devops)" or ActionType matches regex @"(?i)(repository|pull request|branch protection|deploy key|access token|personal access token|workflow|pipeline|secret)"
+| project Timestamp, ActionType, Application, AccountDisplayName, AccountId, ObjectName, ObjectType, IPAddress, CountryCode, UserAgent, IsAdminOperation, ReportId
+
+
+// ----------------------------------------------------------------------------
+// Query 25.10 [Tier 2]: External sharing and anonymous-link creation
+// Classification: Hunting-Only
+// What it catches: Cloud audit actions that create anonymous links, external sharing links, guest invitations, or file and site shares.
+// MITRE ATT&CK: T1567.002, T1213.002
+// Tuning: Collaboration suites create many legitimate sharing links; prioritize anonymous links, guest invites, sensitive objects, and unusual creators or source countries.
+// ----------------------------------------------------------------------------
+CloudAppEvents
+| where Timestamp >= ago(30d)
+| where ActionType matches regex @"(?i)(anonymous|sharing link|share.*external|external.*share|company link|secure link|sharing.*invite|invite.*guest|file.*share|site.*share)"
+| project Timestamp, ActionType, Application, AccountDisplayName, AccountId, ObjectName, ObjectType, IPAddress, CountryCode, IsAdminOperation, AdditionalFields, ReportId
+
+
+// ----------------------------------------------------------------------------
+// Query 25.11 [Tier 2]: Mailbox delegation and permission changes
+// Classification: Hunting-Only
+// What it catches: Cloud audit actions adding or changing mailbox delegation, Send As, Send on Behalf, full access, or calendar permissions.
+// MITRE ATT&CK: T1098.002, T1114.002
+// Tuning: Help-desk and migration tools change mailbox permissions legitimately; verify the actor, target mailbox, permission type, and approval record.
+// ----------------------------------------------------------------------------
+CloudAppEvents
+| where Timestamp >= ago(30d)
+| where ActionType matches regex @"(?i)(mailbox permission|mailbox.*delegat|delegate|send as|send on behalf|full access|calendar permission|add-mailboxpermission|set-mailboxpermission|remove-mailboxpermission)"
+| project Timestamp, ActionType, Application, AccountDisplayName, AccountId, ObjectName, ObjectType, IPAddress, CountryCode, IsAdminOperation, AdditionalFields, ReportId
+
+
+// ----------------------------------------------------------------------------
+// Query 25.12 [Tier 2]: Service-principal secret or certificate additions
+// Classification: Hunting-Only
+// What it catches: Cloud audit actions adding, updating, or removing service-principal secrets, credentials, or certificates.
+// MITRE ATT&CK: T1098.001, T1098.002
+// Tuning: Application owners and deployment automation legitimately rotate secrets; inspect the actor, application, credential expiry, and whether the change was approved.
+// ----------------------------------------------------------------------------
+CloudAppEvents
+| where Timestamp >= ago(30d)
+| where ActionType matches regex @"(?i)(service principal.*(secret|credential|certificate|password)|add.*(secret|credential|certificate).*(application|service principal)|application.*credential|client secret)"
+| project Timestamp, ActionType, Application, AccountDisplayName, AccountId, ObjectName, ObjectType, IPAddress, CountryCode, IsAdminOperation, AdditionalFields, ReportId
+
+
+// ----------------------------------------------------------------------------
+// Query 25.13 [Tier 2]: QR-code and quishing email lure review
+// Classification: Hunting-Only
+// What it catches: Inbound email with QR, quish, authenticator, or MFA scan language in the subject and at least one URL or attachment.
+// MITRE ATT&CK: T1566.002
+// Tuning: Subject keywords are noisy and tenant-language dependent; combine with sender reputation, URL verdicts, URL clicks, and endpoint execution.
+// ----------------------------------------------------------------------------
+EmailEvents
+| where Timestamp >= ago(30d)
+| where Subject matches regex @"(?i)(qr\b|quish|scan.*(code|qr|authenticator)|authenticator.*(scan|code)|mfa.*(scan|qr))"
+| where UrlCount > 0 or AttachmentCount > 0
+| project Timestamp, NetworkMessageId, SenderFromAddress, RecipientEmailAddress, Subject, SenderFromDomain, UrlCount, AttachmentCount, DeliveryAction, DeliveryLocation, ThreatTypes, ThreatNames, IsFirstContact, ReportId
+
+
+// ============================================================================
+// SECTION 4: Unix privilege escalation commands
+// Covers: 25.14
+// Focus: Catch setuid, capability, sudo, pkexec, and privileged-group changes on Linux and macOS endpoints.
+// ============================================================================
+
+// ----------------------------------------------------------------------------
+// Query 25.14 [Tier 3]: Unix setuid, sudo, pkexec, and privilege-group changes
+// Classification: Hunting-Only
+// What it catches: Command lines that set setuid bits, change ownership to root, assign capabilities, invoke sudo or pkexec, or add a user to a privileged group.
+// MITRE ATT&CK: T1548.001, T1548.003
+// Tuning: Administrative scripts and package installers commonly run sudo, chown, or setcap; inspect the parent process, target file, account, and host role.
+// ----------------------------------------------------------------------------
+DeviceProcessEvents
+// Focus on commands that change privilege state rather than ordinary package activity.
+// Confirm the target path, parent process, account, and host role during triage.
+| where Timestamp >= ago(30d)
+| where FileName in~ ("sudo", "su", "pkexec", "chmod", "chown", "setcap", "capsh", "newgrp", "usermod", "visudo")
+| where ProcessCommandLine matches regex @"(?i)(chmod\s+[ugoa]*[+=][rwxXst]*s|chmod\s+[+0-7]*s|chmod\s+[0-7]*[4567][0-7]{2}\b|chown\s+root|setcap\s+.*cap_setuid|pkexec\s+|sudo\s+|su\s+(-|root)|newgrp\s+|usermod\s+.*-aG\s+(sudo|wheel|root)|visudo)"
+| project Timestamp, DeviceId, DeviceName, AccountName, FileName, FolderPath, ProcessCommandLine, ProcessUniqueId, InitiatingProcessFileName, InitiatingProcessCommandLine, SHA256, ReportId
+
+
+// ============================================================================
+// SECTION 5: Cloud and identity control-plane changes
+// Covers: 25.15, 25.16, 25.17
+// Focus: Surface mass cloud or mailbox deletion, Conditional Access policy edits, and device enrollment or registration changes.
+// ============================================================================
+
+// ----------------------------------------------------------------------------
+// Query 25.15 [Tier 2]: Mass cloud or mailbox deletion and sabotage
+// Classification: Hunting-Only
+// What it catches: Cloud audit delete, purge, recycle, or remove actions grouped by actor and action when volume reaches five objects.
+// MITRE ATT&CK: T1485, T1114.002
+// Tuning: Delete action names vary by connector; pin exact values with a 30-day ActionType probe and raise the Deletes threshold for high-volume tenants.
+// ----------------------------------------------------------------------------
+CloudAppEvents
+// Delete and purge action names vary by connector; validate them with a 30-day ActionType probe.
+// The volume threshold highlights bulk deletion, but low-volume sabotage needs the same review.
+| where Timestamp >= ago(30d)
+| where ActionType matches regex @"(?i)(delete|remove|purge|recycle|hard delete|soft delete|permanent delete|mailbox.*delete|file.*delete)"
+| where IsAdminOperation == true or ActionType matches regex @"(?i)(bulk|mass|permanent|purge|hard delete|mailbox.*delete|file.*delete)"
+| summarize Deletes = count(), Objects = dcount(ObjectId), ObjectNames = make_set(ObjectName, 10), ObjectTypes = make_set(ObjectType, 5), IPs = make_set(IPAddress, 5), Countries = make_set(CountryCode, 5), ReportIds = make_set(ReportId, 3), FirstSeen = min(Timestamp), LastSeen = max(Timestamp), Timestamp = max(Timestamp) by AccountDisplayName, AccountId, ActionType, Application
+| where Deletes >= 5
+| order by Deletes desc
+
+
+// ----------------------------------------------------------------------------
+// Query 25.16 [Tier 2]: Conditional Access and authentication-policy changes
+// Classification: Hunting-Only
+// What it catches: Cloud audit actions that add, update, delete, disable, or enable Conditional Access, authentication, authorization, or security-defaults policy.
+// MITRE ATT&CK: T1556, T1562.001
+// Tuning: Policy changes are normal during access reviews; verify the actor, policy name, before and after state, and source address before changing access.
+// ----------------------------------------------------------------------------
+CloudAppEvents
+// Conditional Access changes are admin policy edits; action text varies by tenant and connector.
+// Verify the actor, policy, before and after state, and source IP before changing access.
+| where Timestamp >= ago(30d)
+| where ActionType matches regex @"(?i)(conditional access|authentication policy|authorization policy|security defaults|policy.*(add|update|delete|disable|enable))"
+| where Application matches regex @"(?i)(entra|azure|microsoft|identity)" or ActionType matches regex @"(?i)(conditional access|authentication policy|authorization policy|security defaults)"
+| project Timestamp, ActionType, Application, AccountDisplayName, AccountId, ObjectName, ObjectType, IPAddress, CountryCode, IsAdminOperation, UserAgent, ReportId
+
+
+// ----------------------------------------------------------------------------
+// Query 25.17 [Tier 2]: Device enrollment, Entra join, and registration changes
+// Classification: Hunting-Only
+// What it catches: Cloud audit actions for device enrollment, registration, join, compliance, MDM, Intune, Autopilot, or hybrid-join management changes.
+// MITRE ATT&CK: T1098.005, T1078.004
+// Tuning: Enrollments are expected in managed fleets; inspect the actor, device, join type, compliance state, and whether the device is approved.
+// ----------------------------------------------------------------------------
+CloudAppEvents
+// Enrollment actions may appear under Intune, Entra, Azure, or device-management application names.
+// Review the actor, device, join type, compliance state, and approval status.
+| where Timestamp >= ago(30d)
+| where ActionType matches regex @"(?i)(device.*(enroll|register|join|compliance|management)|enroll.*device|register.*device|mdm|intune|autopilot|hybrid.*join)"
+| where Application matches regex @"(?i)(intune|entra|azure|microsoft 365|device management)" or IsAdminOperation == true or ActionType matches regex @"(?i)(enroll|register|join|autopilot)"
+| project Timestamp, ActionType, Application, AccountDisplayName, AccountId, ObjectName, ObjectType, IPAddress, CountryCode, IsAdminOperation, UserAgent, ReportId

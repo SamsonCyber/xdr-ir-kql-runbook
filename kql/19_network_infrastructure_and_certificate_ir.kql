@@ -1,0 +1,185 @@
+// ============================================================================
+// Microsoft Defender XDR IR KQL Runbook
+// File: 19_network_infrastructure_and_certificate_ir.kql
+// Domain: Network adapter inventory and file certificate trust
+// Purpose: Triage and hunt network adapter posture, DNS and gateway configuration, DHCP and onboarding state, and file certificate trust anomalies.
+// Coverage: DeviceNetworkInfo adapter inventory, multi-adapter and tunnel adapters, DNS resolver and gateway values, DHCP-assigned addresses, onboarding status, and DeviceFileCertificateInfo unsigned, untrusted, non-Microsoft-root, expired or expiring, rare signer, and incomplete signature metadata.
+// Tables: DeviceFileCertificateInfo, DeviceNetworkInfo
+// Design rules:
+//   - Defender XDR Advanced Hunting tables only (schema/xdr_tables.json).
+//   - Every query filters Timestamp first with ago() or datetime().
+//   - One standalone query per block; two blank lines between queries.
+//   - No let declarations; all literals and filters are inline.
+//   - Complex queries carry inline comments explaining stages and thresholds.
+//   - No containment actions or automatic response logic.
+//   - CustomDetection-Ready queries use one table with no join or union.
+// Classification summary: 7 CustomDetection-Ready, 3 Hunting-Only.
+// Tier summary: T1=2, T2=6, T3=2, T4=0.
+// Sections:
+//   1. Network adapter inventory and tunnel posture
+//   2. DNS, DHCP, onboarding, and unsigned or untrusted certificates
+//   3. Certificate expiration, signer prevalence, and metadata outliers
+// ============================================================================
+
+
+// ============================================================================
+// SECTION 1: Network adapter inventory and tunnel posture
+// Covers: 19.1, 19.2, 19.3
+// Focus: Inventory adapter state, surface multi-adapter or tunnel configurations, and review active tunnel adapters.
+// ============================================================================
+
+// ----------------------------------------------------------------------------
+// Query 19.1 [Tier 1]: Latest network adapter inventory per device
+// Classification: Hunting-Only
+// What it catches: The most recent adapter, address, gateway, DNS, DHCP, and onboarding row for each device adapter.
+// MITRE ATT&CK: N/A (triage)
+// Tuning: arg_max keeps one row per adapter; extend the lookback for devices that check in less than weekly.
+// ----------------------------------------------------------------------------
+DeviceNetworkInfo
+| where Timestamp >= ago(7d)
+| summarize arg_max(Timestamp, *) by DeviceId, DeviceName, NetworkAdapterName
+| project Timestamp, DeviceId, DeviceName, NetworkAdapterName, NetworkAdapterType, NetworkAdapterStatus, MacAddress, NetworkAdapterVendor, TunnelType, IPAddresses, IPv4Dhcp, IPv6Dhcp, DefaultGateways, DnsAddresses, NetworkAdapterDnsSuffix, OnboardingStatus
+| order by DeviceName asc
+
+
+// ----------------------------------------------------------------------------
+// Query 19.2 [Tier 2]: Devices with multiple or tunnel adapters
+// Classification: Hunting-Only
+// What it catches: Devices reporting three or more adapters and devices with tunnel adapters in the same snapshot.
+// MITRE ATT&CK: T1016, T1572
+// Tuning: Virtual switches, VPN clients, Hyper-V, WSL, and container adapters raise counts; baseline expected adapter sets by device role.
+// ----------------------------------------------------------------------------
+DeviceNetworkInfo
+| where Timestamp >= ago(7d)
+| summarize arg_max(Timestamp, *) by DeviceId, DeviceName, NetworkAdapterName
+| summarize AdapterCount = dcount(NetworkAdapterName), TunnelAdapters = dcountif(NetworkAdapterName, isnotempty(TunnelType)), SampleAdapters = make_set(NetworkAdapterName, 8), SampleTunnelTypes = make_set(TunnelType, 5) by DeviceId, DeviceName
+| where AdapterCount >= 3
+| order by AdapterCount desc
+
+
+// ----------------------------------------------------------------------------
+// Query 19.3 [Tier 2]: Tunnel or VPN adapters in use
+// Classification: CustomDetection-Ready
+// What it catches: Network adapter rows with a populated tunnel type such as VPN, Teredo, ISATAP, or SSH.
+// MITRE ATT&CK: T1572, T1090
+// Tuning: Baseline approved VPN, DirectAccess, Teredo, ISATAP, and Always On VPN adapter types; confirm owner and purpose for new tunnel types.
+// ----------------------------------------------------------------------------
+DeviceNetworkInfo
+| where Timestamp >= ago(7d) and isnotempty(TunnelType)
+| project Timestamp, DeviceId, DeviceName, NetworkAdapterName, TunnelType, NetworkAdapterStatus, IPAddresses, DefaultGateways, DnsAddresses, IPv4Dhcp, OnboardingStatus, ReportId
+| order by Timestamp desc
+
+
+// ============================================================================
+// SECTION 2: DNS, DHCP, onboarding, and unsigned or untrusted certificates
+// Covers: 19.4, 19.5, 19.6, 19.7
+// Focus: Spot resolver, gateway, DHCP, onboarding, and certificate trust configurations that merit immediate review.
+// ============================================================================
+
+// ----------------------------------------------------------------------------
+// Query 19.4 [Tier 2]: Unusual DNS resolver or gateway configuration
+// Classification: CustomDetection-Ready
+// What it catches: Adapters using public or loopback DNS resolvers, zero gateways, or link-local gateways.
+// MITRE ATT&CK: T1071.004, T1016
+// Tuning: Remote workers, guest networks, and local resolvers may use public or loopback DNS; confirm against approved network profiles.
+// ----------------------------------------------------------------------------
+DeviceNetworkInfo
+| where Timestamp >= ago(7d)
+| where DnsAddresses contains "8.8.8.8" or DnsAddresses contains "8.8.4.4" or DnsAddresses contains "1.1.1.1" or DnsAddresses contains "1.0.0.1" or DnsAddresses contains "9.9.9.9" or DnsAddresses contains "208.67.222.222" or DnsAddresses contains "127.0.0.1" or DnsAddresses contains "0.0.0.0" or DefaultGateways contains "0.0.0.0" or DefaultGateways contains "169.254."
+| project Timestamp, DeviceId, DeviceName, NetworkAdapterName, DnsAddresses, DefaultGateways, IPv4Dhcp, IPv6Dhcp, IPAddresses, TunnelType, OnboardingStatus, ReportId
+| order by Timestamp desc
+
+
+// ----------------------------------------------------------------------------
+// Query 19.5 [Tier 2]: DHCP-assigned adapters or non-onboarded devices
+// Classification: CustomDetection-Ready
+// What it catches: Adapters with a DHCP server address or devices whose onboarding status is not Onboarded.
+// MITRE ATT&CK: T1016, T1082
+// Tuning: DHCP is expected on most workstations; focus on unexpected DHCP servers, suffix changes, or devices that should be onboarded.
+// ----------------------------------------------------------------------------
+DeviceNetworkInfo
+| where Timestamp >= ago(7d)
+| where isnotempty(IPv4Dhcp) or isnotempty(IPv6Dhcp) or OnboardingStatus !~ "Onboarded"
+| project Timestamp, DeviceId, DeviceName, NetworkAdapterName, NetworkAdapterStatus, IPAddresses, IPv4Dhcp, IPv6Dhcp, DefaultGateways, DnsAddresses, NetworkAdapterDnsSuffix, OnboardingStatus, ReportId
+| order by Timestamp desc
+
+
+// ----------------------------------------------------------------------------
+// Query 19.6 [Tier 1]: Unsigned files observed on endpoints
+// Classification: CustomDetection-Ready
+// What it catches: File certificate records where the file is not signed.
+// MITRE ATT&CK: T1553.002
+// Tuning: Unsigned binaries are common in scripts and portable tools; prioritize files in user-writable paths or with network origin when pivoting.
+// ----------------------------------------------------------------------------
+DeviceFileCertificateInfo
+| where Timestamp >= ago(7d)
+| where IsSigned == false
+| project Timestamp, DeviceId, DeviceName, SHA1, IsSigned, IsTrusted, IsRootSignerMicrosoft, SignatureType, Signer, Issuer, CertificateSerialNumber, CertificateExpirationTime, ReportId
+| order by Timestamp desc
+
+
+// ----------------------------------------------------------------------------
+// Query 19.7 [Tier 2]: Untrusted or non-Microsoft-root certificate signatures
+// Classification: CustomDetection-Ready
+// What it catches: Signed file records that are untrusted or chain to a non-Microsoft root.
+// MITRE ATT&CK: T1553.002
+// Tuning: Third-party software uses non-Microsoft roots; prioritize untrusted signatures, expired chains, or signers absent from the approved vendor list.
+// ----------------------------------------------------------------------------
+DeviceFileCertificateInfo
+| where Timestamp >= ago(7d)
+| where IsTrusted == false or IsRootSignerMicrosoft == false
+| project Timestamp, DeviceId, DeviceName, SHA1, IsSigned, IsTrusted, IsRootSignerMicrosoft, SignatureType, Signer, Issuer, SignerHash, IssuerHash, CertificateSerialNumber, CertificateExpirationTime, ReportId
+| order by Timestamp desc
+
+
+// ============================================================================
+// SECTION 3: Certificate expiration, signer prevalence, and metadata outliers
+// Covers: 19.8, 19.9, 19.10
+// Focus: Review expired or expiring certificates, rare signers, and incomplete signature metadata for trust anomalies.
+// ============================================================================
+
+// ----------------------------------------------------------------------------
+// Query 19.8 [Tier 2]: Expired or expiring file certificates
+// Classification: CustomDetection-Ready
+// What it catches: File certificate records that have already expired or expire within the next 30 days.
+// MITRE ATT&CK: T1553.002
+// Tuning: Expired certificates are common on older signed binaries; review expiring certificates on active or recently written files first.
+// ----------------------------------------------------------------------------
+DeviceFileCertificateInfo
+| where Timestamp >= ago(7d)
+| where CertificateExpirationTime <= now() + 30d
+| project Timestamp, DeviceId, DeviceName, SHA1, IsSigned, IsTrusted, IsRootSignerMicrosoft, Signer, Issuer, CertificateCreationTime, CertificateExpirationTime, CertificateCountersignatureTime, ReportId
+| order by CertificateExpirationTime asc
+
+
+// ----------------------------------------------------------------------------
+// Query 19.9 [Tier 3]: Rare issuer or signer across the fleet
+// Classification: Hunting-Only
+// What it catches: Signer and issuer hashes observed on two or fewer devices in the last 30 days.
+// MITRE ATT&CK: T1553.002
+// Tuning: Rare signer hashes are candidates for review; exclude approved internal code signing and test certificates after validation.
+// ----------------------------------------------------------------------------
+DeviceFileCertificateInfo
+| where Timestamp >= ago(30d)
+| where IsSigned == true
+// Count devices and files per signer and issuer hash to measure fleet prevalence.
+| summarize Devices = dcount(DeviceId), Files = dcount(SHA1), FirstSeen = min(Timestamp), LastSeen = max(Timestamp), SampleSigners = make_set(Signer, 5), SampleIssuers = make_set(Issuer, 5) by SignerHash, IssuerHash, SignatureType, IsRootSignerMicrosoft
+// Rare signers seen on two or fewer devices are candidates for review.
+| where Devices <= 2
+| order by Files desc
+
+
+// ----------------------------------------------------------------------------
+// Query 19.10 [Tier 3]: Incomplete or unusual certificate signature metadata
+// Classification: CustomDetection-Ready
+// What it catches: Signed files with missing signer, issuer, signature type, serial number, or hash metadata.
+// MITRE ATT&CK: T1553.002
+// Tuning: Missing signer or issuer metadata can reflect catalog signatures or parsing gaps; confirm the file hash and signature source before escalating.
+// ----------------------------------------------------------------------------
+DeviceFileCertificateInfo
+| where Timestamp >= ago(30d)
+// Restrict to signed files whose signature metadata is incomplete or unusual.
+| where IsSigned == true and (isempty(Signer) or isempty(Issuer) or isempty(SignatureType) or isempty(CertificateSerialNumber) or isempty(SignerHash) or isempty(IssuerHash))
+// Project signer and issuer fields so the analyst can confirm the signature source.
+| project Timestamp, DeviceId, DeviceName, SHA1, IsSigned, IsTrusted, IsRootSignerMicrosoft, SignatureType, Signer, Issuer, SignerHash, IssuerHash, CertificateSerialNumber, CertificateCreationTime, CertificateExpirationTime, ReportId
+| order by Timestamp desc

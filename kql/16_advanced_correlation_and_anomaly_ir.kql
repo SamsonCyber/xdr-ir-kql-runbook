@@ -1,20 +1,31 @@
-// ===========================================================================
-// XDR IR Query Library - File 16: Advanced Correlation and Anomaly Hunting
-// File: kql/16_advanced_correlation_and_anomaly_ir.kql
-// Purpose: Deep multi-stage correlated hunts, baselines, prevalence logic,
-//          and alert-to-telemetry pivots for incident response.
-// Design: Standalone Defender XDR Advanced Hunting queries. Every table source
-//         is filtered on Timestamp before joins or unions. Tier 2 baseline
-//         queries come first, followed by Tier 3 correlated hunts and Tier 4
-//         multi-stage or anomaly hunts.
+// ============================================================================
+// Microsoft Defender XDR IR KQL Runbook
+// File: 16_advanced_correlation_and_anomaly_ir.kql
+// Domain: Advanced correlation, baselines, and anomaly hunting
+// Purpose: Multi-stage correlated hunts, baselines, prevalence logic, and alert-to-telemetry pivots for deep incident response.
+// Coverage: Process lineage chains, credential access and archive exfiltration, registry persistence to execution, email click to endpoint network, risky sign-in to cloud admin action, beacon-like connections, first-seen processes, rare parent-child pairs, rare destinations, lateral movement chains, alert and IOC pivots, and incident scope summaries.
+// Tables: AADSignInEventsBeta, AlertEvidence, AlertInfo, CloudAppEvents, DeviceFileEvents, DeviceLogonEvents, DeviceNetworkEvents, DeviceProcessEvents, DeviceRegistryEvents, EmailEvents, EmailUrlInfo, IdentityLogonEvents, UrlClickEvents
+// Design rules:
+//   - Defender XDR Advanced Hunting tables only (schema/xdr_tables.json).
+//   - Every query filters Timestamp first with ago() or datetime().
+//   - One standalone query per block; two blank lines between queries.
+//   - Complex queries carry inline comments explaining stages and thresholds.
+//   - No containment actions or automatic response logic.
 // Classification summary: 0 CustomDetection-Ready, 14 Hunting-Only.
-// Tier mix: 2 x Tier 2, 4 x Tier 3, 8 x Tier 4.
-// Tables: DeviceProcessEvents, DeviceNetworkEvents, DeviceFileEvents,
-//         DeviceRegistryEvents, DeviceLogonEvents, UrlClickEvents, EmailEvents,
-//         EmailUrlInfo, AADSignInEventsBeta, CloudAppEvents,
-//         IdentityLogonEvents, AlertInfo, AlertEvidence.
-// ===========================================================================
+// Tier summary: T1=0, T2=1, T3=4, T4=9.
+// Sections:
+//   1. Multi-stage endpoint, credential, and persistence chains
+//   2. Email and identity to endpoint and cloud pivots
+//   3. Beaconing and fleet rarity baselines
+//   4. Lateral movement, alert pivots, IOC sweeps, and incident scope
+// ============================================================================
 
+
+// ============================================================================
+// SECTION 1: Multi-stage endpoint, credential, and persistence chains
+// Covers: 16.1, 16.2, 16.3, 16.4
+// Focus: Correlate process lineage, network egress, file writes, and registry persistence across stages.
+// ============================================================================
 
 // ----------------------------------------------------------------------------
 // Query 16.1 [Tier 4]: Three-stage interpreter launch, outbound connection, and file drop
@@ -23,26 +34,28 @@
 // MITRE ATT&CK: T1059, T1071, T1105
 // Tuning: Expand the interpreter list for your environment. Private-range exclusion is IPv4 only.
 // ----------------------------------------------------------------------------
-let StartTime = ago(7d);
-let suspiciousLaunch = DeviceProcessEvents
-| where Timestamp >= StartTime
+DeviceProcessEvents
+| where Timestamp >= ago(7d)
 | where ActionType == "ProcessCreated"
 | where FileName in~ ("powershell.exe", "pwsh.exe", "cmd.exe", "rundll32.exe", "regsvr32.exe", "mshta.exe", "wscript.exe", "cscript.exe", "bitsadmin.exe", "curl.exe")
-| project DeviceId, DeviceName, LaunchTime = Timestamp, ProcessUniqueId, LaunchProcess = FileName, ProcessCommandLine, LaunchAccount = AccountName, LaunchParent = InitiatingProcessFileName;
-let outbound = DeviceNetworkEvents
-| where Timestamp >= StartTime
-| where ActionType == "ConnectionSuccess"
-| where isnotempty(RemoteIP)
-| where not(RemoteIP matches regex @"^(10\.|192\.168\.|172\.(1[6-9]|2[0-9]|3[01])\.|127\.|169\.254\.)")
-| project DeviceId, ProcessUniqueId = InitiatingProcessUniqueId, NetworkTime = Timestamp, RemoteIP, RemotePort, RemoteUrl;
-let fileWrites = DeviceFileEvents
-| where Timestamp >= StartTime
-| where ActionType == "FileCreated"
-| project DeviceId, ProcessUniqueId = InitiatingProcessUniqueId, FileTime = Timestamp, DroppedFileName = FileName, DroppedFolder = FolderPath, DroppedSHA256 = SHA256;
+| project DeviceId, DeviceName, LaunchTime = Timestamp, ProcessUniqueId, LaunchProcess = FileName, ProcessCommandLine, LaunchAccount = AccountName, LaunchParent = InitiatingProcessFileName
+// Stage 2: public outbound connections from the launched process lineage.
+| join kind=inner (
+    DeviceNetworkEvents
+    | where Timestamp >= ago(7d)
+    | where ActionType == "ConnectionSuccess"
+    | where isnotempty(RemoteIP)
+    | where not(RemoteIP matches regex @"^(10\.|192\.168\.|172\.(1[6-9]|2[0-9]|3[01])\.|127\.|169\.254\.)")
+    | project DeviceId, ProcessUniqueId = InitiatingProcessUniqueId, NetworkTime = Timestamp, RemoteIP, RemotePort, RemoteUrl
+) on DeviceId, ProcessUniqueId
+// Stage 3: file creation by the same process lineage.
+| join kind=inner (
+    DeviceFileEvents
+    | where Timestamp >= ago(7d)
+    | where ActionType == "FileCreated"
+    | project DeviceId, ProcessUniqueId = InitiatingProcessUniqueId, FileTime = Timestamp, DroppedFileName = FileName, DroppedFolder = FolderPath, DroppedSHA256 = SHA256
+) on DeviceId, ProcessUniqueId
 // Tuning: require the network and file stages to follow the launch, not precede it.
-suspiciousLaunch
-| join kind=inner (outbound) on DeviceId, ProcessUniqueId
-| join kind=inner (fileWrites) on DeviceId, ProcessUniqueId
 | where NetworkTime >= LaunchTime and FileTime >= LaunchTime
 | project Timestamp = LaunchTime, DeviceName, LaunchAccount, LaunchParent, LaunchProcess, ProcessCommandLine, NetworkTime, RemoteIP, RemotePort, RemoteUrl, FileTime, DroppedFileName, DroppedFolder, DroppedSHA256
 | order by Timestamp desc
@@ -55,21 +68,22 @@ suspiciousLaunch
 // MITRE ATT&CK: T1204.002, T1059, T1071.001
 // Tuning: Extend the parent and child process lists for your software inventory. Ten-minute window is a starting value.
 // ----------------------------------------------------------------------------
-let StartTime = ago(7d);
-let childProcess = DeviceProcessEvents
-| where Timestamp >= StartTime
+DeviceProcessEvents
+| where Timestamp >= ago(7d)
 | where ActionType == "ProcessCreated"
 | where InitiatingProcessFileName in~ ("winword.exe", "excel.exe", "powerpnt.exe", "outlook.exe", "mshta.exe", "w3wp.exe", "onenote.exe")
 | where FileName in~ ("powershell.exe", "pwsh.exe", "cmd.exe", "mshta.exe", "wscript.exe", "cscript.exe", "rundll32.exe", "regsvr32.exe", "certutil.exe", "bitsadmin.exe")
-| project DeviceId, ChildDeviceName = DeviceName, ChildTime = Timestamp, ProcessUniqueId, ChildProcess = FileName, ProcessCommandLine, ParentProcess = InitiatingProcessFileName, ChildAccount = AccountName, ChildProcessId = ProcessId;
-let childNetwork = DeviceNetworkEvents
-| where Timestamp >= StartTime
-| where ActionType == "ConnectionSuccess"
-| where isnotempty(RemoteIP)
-| where not(RemoteIP matches regex @"^(10\.|192\.168\.|172\.(1[6-9]|2[0-9]|3[01])\.|127\.|169\.254\.)")
-| project DeviceId, ProcessUniqueId = InitiatingProcessUniqueId, NetTime = Timestamp, RemoteIP, RemotePort, RemoteUrl;
-childProcess
-| join kind=inner (childNetwork) on DeviceId, ProcessUniqueId
+| project DeviceId, ChildDeviceName = DeviceName, ChildTime = Timestamp, ProcessUniqueId, ChildProcess = FileName, ProcessCommandLine, ParentProcess = InitiatingProcessFileName, ChildAccount = AccountName, ChildProcessId = ProcessId
+// Correlate the script child to its outbound socket by device and process lineage.
+| join kind=inner (
+    DeviceNetworkEvents
+    | where Timestamp >= ago(7d)
+    | where ActionType == "ConnectionSuccess"
+    | where isnotempty(RemoteIP)
+    | where not(RemoteIP matches regex @"^(10\.|192\.168\.|172\.(1[6-9]|2[0-9]|3[01])\.|127\.|169\.254\.)")
+    | project DeviceId, ProcessUniqueId = InitiatingProcessUniqueId, NetTime = Timestamp, RemoteIP, RemotePort, RemoteUrl
+) on DeviceId, ProcessUniqueId
+// Tuning: ten-minute window keeps the network stage close to the process launch.
 | where NetTime between (ChildTime .. ChildTime + 10m)
 | project Timestamp = ChildTime, DeviceName = ChildDeviceName, ChildAccount, ParentProcess, ChildProcess, ProcessCommandLine, NetTime, RemoteIP, RemotePort, RemoteUrl
 | order by Timestamp desc
@@ -82,30 +96,33 @@ childProcess
 // MITRE ATT&CK: T1003, T1560, T1041
 // Tuning: Add your approved backup and support tooling exclusions. Time windows are 30 minutes each.
 // ----------------------------------------------------------------------------
-let StartTime = ago(7d);
-let credAccess = DeviceProcessEvents
-| where Timestamp >= StartTime
+DeviceProcessEvents
+| where Timestamp >= ago(7d)
 | where ActionType == "ProcessCreated"
 | where FileName in~ ("procdump.exe", "procdump64.exe", "mimikatz.exe", "ntdsutil.exe", "vaultcmd.exe", "nltest.exe")
     or (ProcessCommandLine contains "comsvcs.dll" and ProcessCommandLine contains "minidump")
     or (ProcessCommandLine contains "lsass" and ProcessCommandLine contains "dump")
-| project DeviceId, CredDeviceName = DeviceName, CredTime = Timestamp, CredProcess = FileName, CredCommandLine = ProcessCommandLine, CredAccount = AccountName;
-let archiver = DeviceProcessEvents
-| where Timestamp >= StartTime
-| where ActionType == "ProcessCreated"
-| where FileName in~ ("7z.exe", "7za.exe", "rar.exe", "winrar.exe", "zip.exe")
-    or ProcessCommandLine contains "Compress-Archive"
-| project DeviceId, ArchiverProcessUniqueId = ProcessUniqueId, ArchTime = Timestamp, ArchiverProcess = FileName, ArchiverCommandLine = ProcessCommandLine;
-let upload = DeviceNetworkEvents
-| where Timestamp >= StartTime
-| where ActionType == "ConnectionSuccess"
-| where RemoteIP matches regex @"^\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}$"
-| where not(RemoteIP matches regex @"^(10\.|192\.168\.|172\.(1[6-9]|2[0-9]|3[01])\.|127\.|169\.254\.)")
-| project DeviceId, ArchiverProcessUniqueId = InitiatingProcessUniqueId, UploadTime = Timestamp, RemoteIP, RemotePort, RemoteUrl;
-credAccess
-| join kind=inner (archiver) on DeviceId
+| project DeviceId, CredDeviceName = DeviceName, CredTime = Timestamp, CredProcess = FileName, CredCommandLine = ProcessCommandLine, CredAccount = AccountName
+// Stage 2: same device and an archiver start within thirty minutes of credential access.
+| join kind=inner (
+    DeviceProcessEvents
+    | where Timestamp >= ago(7d)
+    | where ActionType == "ProcessCreated"
+    | where FileName in~ ("7z.exe", "7za.exe", "rar.exe", "winrar.exe", "zip.exe")
+        or ProcessCommandLine contains "Compress-Archive"
+    | project DeviceId, ArchiverProcessUniqueId = ProcessUniqueId, ArchTime = Timestamp, ArchiverProcess = FileName, ArchiverCommandLine = ProcessCommandLine
+) on DeviceId
 | where ArchTime between (CredTime .. CredTime + 30m)
-| join kind=inner (upload) on DeviceId, ArchiverProcessUniqueId
+// Stage 3: the public connection must come from the archiver process itself.
+| join kind=inner (
+    DeviceNetworkEvents
+    | where Timestamp >= ago(7d)
+    | where ActionType == "ConnectionSuccess"
+    | where RemoteIP matches regex @"^\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}$"
+    | where not(RemoteIP matches regex @"^(10\.|192\.168\.|172\.(1[6-9]|2[0-9]|3[01])\.|127\.|169\.254\.)")
+    | project DeviceId, ArchiverProcessUniqueId = InitiatingProcessUniqueId, UploadTime = Timestamp, RemoteIP, RemotePort, RemoteUrl
+) on DeviceId, ArchiverProcessUniqueId
+// Tuning: thirty-minute upload window; widen when proxy chains delay egress.
 | where UploadTime between (ArchTime .. ArchTime + 30m)
 | project Timestamp = CredTime, DeviceName = CredDeviceName, CredAccount, CredProcess, CredCommandLine, ArchTime, ArchiverProcess, ArchiverCommandLine, UploadTime, RemoteIP, RemotePort, RemoteUrl
 | order by Timestamp desc
@@ -118,28 +135,35 @@ credAccess
 // MITRE ATT&CK: T1547.001, T1059
 // Tuning: Widen the execution window for dormant persistence. Confirm the registry path matches your baseline wording.
 // ----------------------------------------------------------------------------
-let StartTime = ago(30d);
-let runKeyWrite = DeviceRegistryEvents
-| where Timestamp >= StartTime
+DeviceRegistryEvents
+| where Timestamp >= ago(30d)
 | where ActionType in~ ("RegistryValueSet", "RegistryKeyCreated")
 | where RegistryKey contains @"\CurrentVersion\Run"
 | extend RunValue = tostring(RegistryValueData)
 | where isnotempty(RunValue)
+// Stage 1: parse Run or RunOnce registry values into a candidate file name.
 // Tuning: quoted image paths may contain spaces; unquoted paths stop at the first space.
 | extend RunImagePath = iff(RunValue matches regex @"^\x22", tostring(extract(@"^\x22([^\x22]+)\x22", 1, RunValue)), tostring(extract(@"^([^\s]+)", 1, RunValue)))
 | extend RunFileName = tostring(extract(@"([^\\/]+)$", 1, RunImagePath))
 | where RunFileName matches regex @"(?i)^[^\\/]+\.(exe|dll|scr|ps1|vbs|js|bat|cmd|hta)$"
-| project DeviceId, PersistDeviceName = DeviceName, PersistTime = Timestamp, RegistryKey, RegistryValueName, RegistryValueData, RunFileName, PersistProcess = InitiatingProcessFileName, PersistCommandLine = InitiatingProcessCommandLine, PersistAccount = InitiatingProcessAccountName;
-let processStart = DeviceProcessEvents
-| where Timestamp >= StartTime
-| where ActionType == "ProcessCreated"
-| project DeviceId, RunFileName = FileName, ExecTime = Timestamp, ExecProcess = FileName, ExecCommandLine = ProcessCommandLine, ExecParent = InitiatingProcessFileName, ExecAccount = AccountName;
-runKeyWrite
-| join kind=inner (processStart) on DeviceId, RunFileName
+| project DeviceId, PersistDeviceName = DeviceName, PersistTime = Timestamp, RegistryKey, RegistryValueName, RegistryValueData, RunFileName, PersistProcess = InitiatingProcessFileName, PersistCommandLine = InitiatingProcessCommandLine, PersistAccount = InitiatingProcessAccountName
+// Stage 2: match a later process start to the persisted file name on the same device.
+| join kind=inner (
+    DeviceProcessEvents
+    | where Timestamp >= ago(30d)
+    | where ActionType == "ProcessCreated"
+    | project DeviceId, RunFileName = FileName, ExecTime = Timestamp, ExecProcess = FileName, ExecCommandLine = ProcessCommandLine, ExecParent = InitiatingProcessFileName, ExecAccount = AccountName
+) on DeviceId, RunFileName
 | where ExecTime between (PersistTime .. PersistTime + 7d)
 | project Timestamp = PersistTime, DeviceName = PersistDeviceName, PersistAccount, RegistryKey, RegistryValueName, RegistryValueData, PersistProcess, PersistCommandLine, ExecTime, ExecProcess, ExecParent, ExecCommandLine, ExecAccount
 | order by Timestamp desc
 
+
+// ============================================================================
+// SECTION 2: Email and identity to endpoint and cloud pivots
+// Covers: 16.5, 16.6
+// Focus: Follow an email click into endpoint network activity and a risky sign-in into a cloud admin action.
+// ============================================================================
 
 // ----------------------------------------------------------------------------
 // Query 16.5 [Tier 4]: Email link clicked, then endpoint process connects to that host
@@ -148,26 +172,29 @@ runKeyWrite
 // MITRE ATT&CK: T1566.002, T1204.001
 // Tuning: The one-hour endpoint window and one-day email window are starting values. Click IP and endpoint account checks use best-effort identity columns.
 // ----------------------------------------------------------------------------
-let StartTime = ago(7d);
-let clicks = UrlClickEvents
-| where Timestamp >= StartTime
+UrlClickEvents
+| where Timestamp >= ago(7d)
 | where IsClickedThrough == true
 | extend ClickHost = tolower(tostring(parse_url(Url).Host))
 | where isnotempty(ClickHost)
-| project ClickTime = Timestamp, ClickAccountUpn = AccountUpn, NetworkMessageId, ClickedUrl = Url, ClickHost, ClickIP = IPAddress, ClickThreatTypes = ThreatTypes, ClickReportId = ReportId;
-let emails = EmailEvents
-| where Timestamp >= StartTime
-| project NetworkMessageId, EmailTime = Timestamp, Subject, SenderFromAddress, RecipientEmailAddress, DeliveryAction, EmailThreatTypes = ThreatTypes, EmailClusterId, EmailReportId = ReportId;
-let endpoints = DeviceNetworkEvents
-| where Timestamp >= StartTime
-| where ActionType in~ ("ConnectionSuccess", "ConnectionAttempt")
-| extend EndpointHost = tolower(tostring(parse_url(RemoteUrl).Host))
-| where isnotempty(EndpointHost)
-| project EndpointDeviceId = DeviceId, EndpointDeviceName = DeviceName, EndpointTime = Timestamp, EndpointAccountUpn = InitiatingProcessAccountUpn, EndpointProcess = InitiatingProcessFileName, EndpointCommandLine = InitiatingProcessCommandLine, ClickHost = EndpointHost, RemoteIP, RemotePort, RemoteUrl;
-clicks
-| join kind=inner (emails) on NetworkMessageId
+| project ClickTime = Timestamp, ClickAccountUpn = AccountUpn, NetworkMessageId, ClickedUrl = Url, ClickHost, ClickIP = IPAddress, ClickThreatTypes = ThreatTypes, ClickReportId = ReportId
+// Attach the delivered email by message ID so the click is tied to sender and subject.
+| join kind=inner (
+    EmailEvents
+    | where Timestamp >= ago(7d)
+    | project NetworkMessageId, EmailTime = Timestamp, Subject, SenderFromAddress, RecipientEmailAddress, DeliveryAction, EmailThreatTypes = ThreatTypes, EmailClusterId, EmailReportId = ReportId
+) on NetworkMessageId
 | where ClickTime between (EmailTime .. EmailTime + 24h)
-| join kind=inner (endpoints) on ClickHost
+// Match endpoint network events on the parsed click host.
+| join kind=inner (
+    DeviceNetworkEvents
+    | where Timestamp >= ago(7d)
+    | where ActionType in~ ("ConnectionSuccess", "ConnectionAttempt")
+    | extend EndpointHost = tolower(tostring(parse_url(RemoteUrl).Host))
+    | where isnotempty(EndpointHost)
+    | project EndpointDeviceId = DeviceId, EndpointDeviceName = DeviceName, EndpointTime = Timestamp, EndpointAccountUpn = InitiatingProcessAccountUpn, EndpointProcess = InitiatingProcessFileName, EndpointCommandLine = InitiatingProcessCommandLine, ClickHost = EndpointHost, RemoteIP, RemotePort, RemoteUrl
+) on ClickHost
+// Tuning: one-hour endpoint window; account matching may be empty on sparse identities.
 | where EndpointTime between (ClickTime .. ClickTime + 1h)
 | where isempty(ClickAccountUpn) or isempty(EndpointAccountUpn) or ClickAccountUpn =~ EndpointAccountUpn
 | project Timestamp = ClickTime, ClickAccountUpn, Subject, SenderFromAddress, RecipientEmailAddress, ClickedUrl, ClickHost, ClickThreatTypes, EmailThreatTypes, EndpointDeviceName, EndpointTime, EndpointProcess, EndpointCommandLine, RemoteIP, RemotePort, RemoteUrl
@@ -181,24 +208,31 @@ clicks
 // MITRE ATT&CK: T1078, T1098
 // Tuning: RiskLevelAggregated of 50 or higher covers medium and high. Narrow the 24-hour window or restrict CloudAppEvents ActionType in high-volume tenants.
 // ----------------------------------------------------------------------------
-let StartTime = ago(7d);
-let riskySignIns = AADSignInEventsBeta
-| where Timestamp >= StartTime
+AADSignInEventsBeta
+| where Timestamp >= ago(7d)
 | where ErrorCode == 0
 | where RiskLevelAggregated >= 50 or RiskState in (4, 5)
 | where isnotempty(AccountObjectId)
-| project SignTime = Timestamp, AccountObjectId, SignAccountUpn = AccountUpn, SignIP = IPAddress, SignCountry = Country, SignApp = Application, RiskLevelAggregated, RiskState, SignUserAgent = UserAgent, SignDevice = DeviceName, SignReportId = ReportId;
-let cloudAdminActions = CloudAppEvents
-| where Timestamp >= StartTime
-| where IsAdminOperation == true or AccountType == "Admin"
-| where isnotempty(AccountObjectId)
-| project CloudTime = Timestamp, AccountObjectId, CloudAccountId = AccountId, CloudAccountDisplayName = AccountDisplayName, CloudApp = Application, CloudAction = ActionType, CloudActivity = ActivityType, CloudObject = ObjectName, CloudObjectType = ObjectType, CloudIP = IPAddress, CloudCountry = CountryCode, CloudReportId = ReportId;
-riskySignIns
-| join kind=inner (cloudAdminActions) on AccountObjectId
+| project SignTime = Timestamp, AccountObjectId, SignAccountUpn = AccountUpn, SignIP = IPAddress, SignCountry = Country, SignApp = Application, RiskLevelAggregated, RiskState, SignUserAgent = UserAgent, SignDevice = DeviceName, SignReportId = ReportId
+// Join the risky sign-in to later cloud admin activity on the same Entra object.
+| join kind=inner (
+    CloudAppEvents
+    | where Timestamp >= ago(7d)
+    | where IsAdminOperation == true or AccountType == "Admin"
+    | where isnotempty(AccountObjectId)
+    | project CloudTime = Timestamp, AccountObjectId, CloudAccountId = AccountId, CloudAccountDisplayName = AccountDisplayName, CloudApp = Application, CloudAction = ActionType, CloudActivity = ActivityType, CloudObject = ObjectName, CloudObjectType = ObjectType, CloudIP = IPAddress, CloudCountry = CountryCode, CloudReportId = ReportId
+) on AccountObjectId
+// Tuning: 24-hour window catches delayed role, consent, or policy changes.
 | where CloudTime between (SignTime .. SignTime + 24h)
 | project Timestamp = SignTime, SignAccountUpn, SignIP, SignCountry, SignApp, RiskLevelAggregated, RiskState, CloudTime, CloudApp, CloudAction, CloudActivity, CloudObject, CloudObjectType, CloudIP, CloudCountry, CloudAccountDisplayName
 | order by Timestamp desc
 
+
+// ============================================================================
+// SECTION 3: Beaconing and fleet rarity baselines
+// Covers: 16.7, 16.8, 16.9, 16.10
+// Focus: Surface periodic connections, first-seen processes, and rare parent-child or destination pairs against fleet baselines.
+// ============================================================================
 
 // ----------------------------------------------------------------------------
 // Query 16.7 [Tier 4]: Repeated beacon-like connections and active-minute coverage per process
@@ -207,17 +241,19 @@ riskySignIns
 // MITRE ATT&CK: T1071.001, T1571
 // Tuning: Thresholds are tenant-tuned: 30 connections, 15 active minutes, 60-minute span, active ratio 0.5. Long-lived approved agents should be excluded by process name or remote IP.
 // ----------------------------------------------------------------------------
-let StartTime = ago(7d);
 // Tuning: bin size sets the beacon resolution. One minute works for sub-hour intervals.
 DeviceNetworkEvents
-| where Timestamp >= StartTime
+| where Timestamp >= ago(7d)
 | where ActionType == "ConnectionSuccess"
 | where isnotempty(RemoteIP)
+// Bin active minutes per process and remote IP to measure connection coverage.
 | summarize ConnCount = count(), ActiveMinutes = dcount(bin(Timestamp, 1m)), FirstSeen = min(Timestamp), LastSeen = max(Timestamp), Ports = make_set(RemotePort, 5), SampleUrl = any(RemoteUrl) by DeviceId, DeviceName, RemoteIP, InitiatingProcessFileName
 | extend SpanMinutes = datetime_diff("minute", LastSeen, FirstSeen) + 1
+// Tuning: active-minute, span, and connection floors for a sustained beacon shape.
 | where ActiveMinutes >= 15 and SpanMinutes >= 60 and ConnCount >= 30
 | extend ActiveRatio = round(todouble(ActiveMinutes) / SpanMinutes, 2)
 | extend ConnPerActiveMinute = round(todouble(ConnCount) / ActiveMinutes, 2)
+// Tuning: coverage and rate ceilings; exclude long-lived approved agents.
 | where ActiveRatio >= 0.5 and ConnPerActiveMinute <= 10
 | order by ActiveMinutes desc
 
@@ -229,20 +265,21 @@ DeviceNetworkEvents
 // MITRE ATT&CK: N/A (triage)
 // Tuning: Legitimate software installers and patch cycles create first-seen rows. Rank by RecentCount and review the sample command line and parent.
 // ----------------------------------------------------------------------------
-let StartTime = ago(30d);
-let RecentStart = ago(24h);
-let history = DeviceProcessEvents
-| where Timestamp >= StartTime and Timestamp < RecentStart
+// Build the 24-hour recent set separately from the 29-day history baseline.
+DeviceProcessEvents
+| where Timestamp >= ago(24h)
 | where ActionType == "ProcessCreated"
 | where isnotempty(FileName)
-| summarize PreviousCount = count() by DeviceId, FileName;
-let recent = DeviceProcessEvents
-| where Timestamp >= RecentStart
-| where ActionType == "ProcessCreated"
-| where isnotempty(FileName)
-| summarize RecentCount = count(), FirstSeen = min(Timestamp), SampleCommandLine = any(ProcessCommandLine), SampleParent = any(InitiatingProcessFileName), SampleAccount = any(AccountName) by DeviceId, DeviceName, FileName;
-recent
-| join kind=leftanti (history) on DeviceId, FileName
+| summarize RecentCount = count(), FirstSeen = min(Timestamp), SampleCommandLine = any(ProcessCommandLine), SampleParent = any(InitiatingProcessFileName), SampleAccount = any(AccountName) by DeviceId, DeviceName, FileName
+// Leftanti removes process names already seen on the device during the baseline period.
+| join kind=leftanti (
+    // History covers days 2 through 30 and is used only as an exclusion set.
+    DeviceProcessEvents
+    | where Timestamp >= ago(30d) and Timestamp < ago(24h)
+    | where ActionType == "ProcessCreated"
+    | where isnotempty(FileName)
+    | summarize PreviousCount = count() by DeviceId, FileName
+) on DeviceId, FileName
 | order by RecentCount desc
 
 
@@ -253,19 +290,19 @@ recent
 // MITRE ATT&CK: N/A (triage)
 // Tuning: DeviceCount of 3 or fewer is a starting rarity cut. Compare FleetDevicePrevalencePct with your fleet size before alerting.
 // ----------------------------------------------------------------------------
-let StartTime = ago(7d);
-let fleetSize = toscalar(
-    DeviceProcessEvents
-    | where Timestamp >= StartTime
-    | where ActionType == "ProcessCreated"
-    | summarize dcount(DeviceId)
-);
 DeviceProcessEvents
-| where Timestamp >= StartTime
+| where Timestamp >= ago(7d)
 | where ActionType == "ProcessCreated"
 | where isnotempty(InitiatingProcessFileName) and isnotempty(FileName)
 | summarize EventCount = count(), DeviceCount = dcount(DeviceId), FirstSeen = min(Timestamp), LastSeen = max(Timestamp), SampleCommandLine = any(ProcessCommandLine), SampleDevice = any(DeviceName) by ParentProcess = InitiatingProcessFileName, ChildProcess = FileName
-| extend FleetDevicePrevalencePct = round(100.0 * DeviceCount / fleetSize, 2)
+// Fleet-wide device count normalizes the prevalence percentage below.
+| extend FleetDevicePrevalencePct = round(100.0 * DeviceCount / toscalar(
+    DeviceProcessEvents
+    | where Timestamp >= ago(7d)
+    | where ActionType == "ProcessCreated"
+    | summarize dcount(DeviceId)
+), 2)
+// Tuning: rarity cut of three devices and two events; review prevalence before alerting.
 | where DeviceCount <= 3 and EventCount >= 2
 | order by DeviceCount asc, EventCount desc
 
@@ -277,24 +314,32 @@ DeviceProcessEvents
 // MITRE ATT&CK: T1071
 // Tuning: FleetDevices of 2 or fewer and ConnCount of 5 or more are starting thresholds. Private-range exclusion is IPv4 only.
 // ----------------------------------------------------------------------------
-let StartTime = ago(7d);
-let destinations = DeviceNetworkEvents
-| where Timestamp >= StartTime
+DeviceNetworkEvents
+| where Timestamp >= ago(7d)
 | where ActionType == "ConnectionSuccess"
 | where isnotempty(RemoteIP)
 | where not(RemoteIP matches regex @"^(10\.|192\.168\.|172\.(1[6-9]|2[0-9]|3[01])\.|127\.|169\.254\.)")
-| summarize ConnCount = count(), DistinctPorts = dcount(RemotePort), FirstSeen = min(Timestamp), LastSeen = max(Timestamp), SampleRemoteUrl = any(RemoteUrl), ProcessNames = make_set(InitiatingProcessFileName, 5) by DeviceId, DeviceName, RemoteIP;
-let fleetPrevalence = DeviceNetworkEvents
-| where Timestamp >= StartTime
-| where ActionType == "ConnectionSuccess"
-| where isnotempty(RemoteIP)
-| summarize FleetDevices = dcount(DeviceId), FleetConnections = count() by RemoteIP;
-destinations
-| join kind=inner (fleetPrevalence) on RemoteIP
+| summarize ConnCount = count(), DistinctPorts = dcount(RemotePort), FirstSeen = min(Timestamp), LastSeen = max(Timestamp), SampleRemoteUrl = any(RemoteUrl), ProcessNames = make_set(InitiatingProcessFileName, 5) by DeviceId, DeviceName, RemoteIP
+// Join the per-device destination view to fleet prevalence by RemoteIP.
+| join kind=inner (
+    DeviceNetworkEvents
+    | where Timestamp >= ago(7d)
+    | where ActionType == "ConnectionSuccess"
+    | where isnotempty(RemoteIP)
+    // Fleet pass counts how many devices contact each public destination.
+    | summarize FleetDevices = dcount(DeviceId), FleetConnections = count() by RemoteIP
+) on RemoteIP
+// Tuning: two or fewer fleet devices and at least five connections per device.
 | where FleetDevices <= 2 and ConnCount >= 5
 | project RemoteIP, FleetDevices, FleetConnections, DeviceId, DeviceName, ConnCount, DistinctPorts, FirstSeen, LastSeen, SampleRemoteUrl, ProcessNames
 | order by ConnCount desc
 
+
+// ============================================================================
+// SECTION 4: Lateral movement, alert pivots, IOC sweeps, and incident scope
+// Covers: 16.11, 16.12, 16.13, 16.14
+// Focus: Connect logons to process and network steps, pivot alerts and IOCs into raw telemetry, and summarize incident scope.
+// ============================================================================
 
 // ----------------------------------------------------------------------------
 // Query 16.11 [Tier 4]: Remote logon to process spawn to internal outbound connection
@@ -303,27 +348,31 @@ destinations
 // MITRE ATT&CK: T1021, T1059
 // Tuning: The internal destination regex covers RFC1918 and loopback. Extend it for your address plan. Logon types are matched case-insensitively by prefix.
 // ----------------------------------------------------------------------------
-let StartTime = ago(7d);
-let remoteLogons = DeviceLogonEvents
-| where Timestamp >= StartTime
+DeviceLogonEvents
+| where Timestamp >= ago(7d)
 | where ActionType == "LogonSuccess"
 | where LogonType matches regex @"(?i)^(network|remote)"
 | where isnotempty(RemoteIP)
-| project DeviceId, TargetDevice = DeviceName, LogonTime = Timestamp, AccountName, AccountDomain, LogonType, LogonId, SourceIP = RemoteIP, SourceDevice = RemoteDeviceName;
-let spawned = DeviceProcessEvents
-| where Timestamp >= StartTime
-| where ActionType == "ProcessCreated"
-| project DeviceId, ProcTime = Timestamp, AccountName, SpawnedProcess = FileName, SpawnedCommandLine = ProcessCommandLine, ParentProcess = InitiatingProcessFileName, ProcessUniqueId;
-let lateralNet = DeviceNetworkEvents
-| where Timestamp >= StartTime
-| where ActionType == "ConnectionSuccess"
-| where RemoteIP matches regex @"^(10\.|192\.168\.|172\.(1[6-9]|2[0-9]|3[01])\.|127\.)"
-| project DeviceId, ProcessUniqueId = InitiatingProcessUniqueId, NetTime = Timestamp, RemoteIP, RemotePort, RemoteUrl;
-remoteLogons
-| join kind=inner (spawned) on DeviceId, AccountName
+| project DeviceId, TargetDevice = DeviceName, LogonTime = Timestamp, AccountName, AccountDomain, LogonType, LogonId, SourceIP = RemoteIP, SourceDevice = RemoteDeviceName
+// Stage 2: process creation on the target device after the remote logon.
+// Match the logon account to its process spawn on the same device.
+| join kind=inner (
+    DeviceProcessEvents
+    | where Timestamp >= ago(7d)
+    | where ActionType == "ProcessCreated"
+    | project DeviceId, ProcTime = Timestamp, AccountName, SpawnedProcess = FileName, SpawnedCommandLine = ProcessCommandLine, ParentProcess = InitiatingProcessFileName, ProcessUniqueId
+) on DeviceId, AccountName
 | where ProcTime between (LogonTime .. LogonTime + 10m)
-| join kind=inner (lateralNet) on DeviceId, ProcessUniqueId
+// Stage 3: follow the spawned process lineage to an internal network connection.
+| join kind=inner (
+    DeviceNetworkEvents
+    | where Timestamp >= ago(7d)
+    | where ActionType == "ConnectionSuccess"
+    | where RemoteIP matches regex @"^(10\.|192\.168\.|172\.(1[6-9]|2[0-9]|3[01])\.|127\.)"
+    | project DeviceId, ProcessUniqueId = InitiatingProcessUniqueId, NetTime = Timestamp, RemoteIP, RemotePort, RemoteUrl
+) on DeviceId, ProcessUniqueId
 | where NetTime between (ProcTime .. ProcTime + 10m)
+// Exclude connections back to the logon source; lateral movement should leave it.
 | where RemoteIP != SourceIP
 | project Timestamp = LogonTime, TargetDevice, AccountName, LogonType, LogonId, SourceIP, SourceDevice, ProcTime, ParentProcess, SpawnedProcess, SpawnedCommandLine, NetTime, RemoteIP, RemotePort, RemoteUrl
 | order by Timestamp desc
@@ -336,47 +385,71 @@ remoteLogons
 // MITRE ATT&CK: N/A (triage)
 // Tuning: The one-hour evidence window is a starting value. Restrict to selected AlertIds or incident entities during triage to cut volume.
 // ----------------------------------------------------------------------------
-let StartTime = ago(30d);
-let alertScope = materialize(
-    AlertInfo
-    | where Timestamp >= StartTime
-    | where Severity in~ ("High", "Medium")
-    | project AlertId, AlertTime = Timestamp, AlertTitle = Title, Severity, Category, AttackTechniques
-    | join kind=inner (
-        AlertEvidence
-        | where Timestamp >= StartTime
-        | where isnotempty(DeviceId) or isnotempty(AccountUpn)
-        | project AlertId, EvidenceTime = Timestamp, DeviceId, DeviceName, AccountUpn, AccountObjectId, EntityType, EvidenceRole
-    ) on AlertId
-);
-let processPivot = alertScope
-| where isnotempty(DeviceId)
-| join kind=inner (
-    DeviceProcessEvents
-    | where Timestamp >= StartTime
-    | project DeviceId, TelemetryTime = Timestamp, ProcName = FileName, ProcCommandLine = ProcessCommandLine, ProcParent = InitiatingProcessFileName
-) on DeviceId
-| where TelemetryTime between (EvidenceTime - 1h .. EvidenceTime + 1h)
-| project AlertId, AlertTitle, Severity, AttackTechniques, TelemetryTable = "DeviceProcessEvents", DeviceId, AccountUpn, EvidenceTime, TelemetryTime, Detail = strcat(coalesce(ProcName, ""), " | ", coalesce(ProcParent, ""), " | ", coalesce(ProcCommandLine, ""));
-let networkPivot = alertScope
-| where isnotempty(DeviceId)
-| join kind=inner (
-    DeviceNetworkEvents
-    | where Timestamp >= StartTime
-    | project DeviceId, TelemetryTime = Timestamp, NetProcess = InitiatingProcessFileName, RemoteIP, RemotePort, RemoteUrl
-) on DeviceId
-| where TelemetryTime between (EvidenceTime - 1h .. EvidenceTime + 1h)
-| project AlertId, AlertTitle, Severity, AttackTechniques, TelemetryTable = "DeviceNetworkEvents", DeviceId, AccountUpn, EvidenceTime, TelemetryTime, Detail = strcat(coalesce(RemoteIP, ""), ":", tostring(RemotePort), " | ", coalesce(RemoteUrl, ""), " | ", coalesce(NetProcess, ""));
-let logonPivot = alertScope
-| where isnotempty(AccountUpn)
-| join kind=inner (
-    IdentityLogonEvents
-    | where Timestamp >= StartTime
-    | project AccountUpn, TelemetryTime = Timestamp, LogonAction = ActionType, LogonApplication = Application, LogonIP = IPAddress, LogonDevice = DeviceName
-) on AccountUpn
-| where TelemetryTime between (EvidenceTime - 1h .. EvidenceTime + 1h)
-| project AlertId, AlertTitle, Severity, AttackTechniques, TelemetryTable = "IdentityLogonEvents", DeviceId, AccountUpn, EvidenceTime, TelemetryTime, Detail = strcat(coalesce(LogonAction, ""), " | ", coalesce(LogonApplication, ""), " | ", coalesce(LogonIP, ""), " | ", coalesce(LogonDevice, ""));
-union processPivot, networkPivot, logonPivot
+union
+// Inline the alert scope for the process pivot: AlertInfo joined to AlertEvidence, then process rows within one hour.
+    (
+        AlertInfo
+        | where Timestamp >= ago(30d)
+        | where Severity in~ ("High", "Medium")
+        | project AlertId, AlertTime = Timestamp, AlertTitle = Title, Severity, Category, AttackTechniques
+        | join kind=inner (
+            AlertEvidence
+            | where Timestamp >= ago(30d)
+            | where isnotempty(DeviceId) or isnotempty(AccountUpn)
+            | project AlertId, EvidenceTime = Timestamp, DeviceId, DeviceName, AccountUpn, AccountObjectId, EntityType, EvidenceRole
+        ) on AlertId
+        | where isnotempty(DeviceId)
+        | join kind=inner (
+            DeviceProcessEvents
+            | where Timestamp >= ago(30d)
+            | project DeviceId, TelemetryTime = Timestamp, ProcName = FileName, ProcCommandLine = ProcessCommandLine, ProcParent = InitiatingProcessFileName
+        ) on DeviceId
+        | where TelemetryTime between (EvidenceTime - 1h .. EvidenceTime + 1h)
+        | project AlertId, AlertTitle, Severity, AttackTechniques, TelemetryTable = "DeviceProcessEvents", DeviceId, AccountUpn, EvidenceTime, TelemetryTime, Detail = strcat(coalesce(ProcName, ""), " | ", coalesce(ProcParent, ""), " | ", coalesce(ProcCommandLine, ""))
+    ),
+    // Network pivot repeats the inline alert scope and joins DeviceNetworkEvents on DeviceId within one hour.
+    (
+        AlertInfo
+        | where Timestamp >= ago(30d)
+        | where Severity in~ ("High", "Medium")
+        | project AlertId, AlertTime = Timestamp, AlertTitle = Title, Severity, Category, AttackTechniques
+        | join kind=inner (
+            AlertEvidence
+            | where Timestamp >= ago(30d)
+            | where isnotempty(DeviceId) or isnotempty(AccountUpn)
+            | project AlertId, EvidenceTime = Timestamp, DeviceId, DeviceName, AccountUpn, AccountObjectId, EntityType, EvidenceRole
+        ) on AlertId
+        | where isnotempty(DeviceId)
+        | join kind=inner (
+            DeviceNetworkEvents
+            | where Timestamp >= ago(30d)
+            | project DeviceId, TelemetryTime = Timestamp, NetProcess = InitiatingProcessFileName, RemoteIP, RemotePort, RemoteUrl
+        ) on DeviceId
+        | where TelemetryTime between (EvidenceTime - 1h .. EvidenceTime + 1h)
+        | project AlertId, AlertTitle, Severity, AttackTechniques, TelemetryTable = "DeviceNetworkEvents", DeviceId, AccountUpn, EvidenceTime, TelemetryTime, Detail = strcat(coalesce(RemoteIP, ""), ":", tostring(RemotePort), " | ", coalesce(RemoteUrl, ""), " | ", coalesce(NetProcess, ""))
+    ),
+    // Identity pivot repeats the inline alert scope and joins IdentityLogonEvents on AccountUpn within one hour.
+    (
+        AlertInfo
+        | where Timestamp >= ago(30d)
+        | where Severity in~ ("High", "Medium")
+        | project AlertId, AlertTime = Timestamp, AlertTitle = Title, Severity, Category, AttackTechniques
+        | join kind=inner (
+            AlertEvidence
+            | where Timestamp >= ago(30d)
+            | where isnotempty(DeviceId) or isnotempty(AccountUpn)
+            | project AlertId, EvidenceTime = Timestamp, DeviceId, DeviceName, AccountUpn, AccountObjectId, EntityType, EvidenceRole
+        ) on AlertId
+        | where isnotempty(AccountUpn)
+        | join kind=inner (
+            IdentityLogonEvents
+            | where Timestamp >= ago(30d)
+            | project AccountUpn, TelemetryTime = Timestamp, LogonAction = ActionType, LogonApplication = Application, LogonIP = IPAddress, LogonDevice = DeviceName
+        ) on AccountUpn
+        | where TelemetryTime between (EvidenceTime - 1h .. EvidenceTime + 1h)
+        | project AlertId, AlertTitle, Severity, AttackTechniques, TelemetryTable = "IdentityLogonEvents", DeviceId, AccountUpn, EvidenceTime, TelemetryTime, Detail = strcat(coalesce(LogonAction, ""), " | ", coalesce(LogonApplication, ""), " | ", coalesce(LogonIP, ""), " | ", coalesce(LogonDevice, ""))
+    )
+// Sort the unioned telemetry families into one alert-centered timeline.
 | order by AlertId asc, TelemetryTime asc
 
 
@@ -387,39 +460,46 @@ union processPivot, networkPivot, logonPivot
 // MITRE ATT&CK: T1071, T1105, T1059
 // Tuning: Replace all placeholder IOC values with incident values before running. Domain and IP command-line matching uses regex built from the IOC lists, not term matching.
 // ----------------------------------------------------------------------------
-let StartTime = ago(30d);
+union
 // Tuning: replace these safe placeholders with incident indicators. The .10 and .11 addresses are reserved documentation range values.
-let iocIps = dynamic(["203.0.113.10", "203.0.113.11"]);
-let iocDomains = dynamic(["malicious.example.invalid", "cdn.example.invalid"]);
 // Tuning: replace the zero hash with a real SHA256 from intelligence.
-let iocHashes = dynamic(["0000000000000000000000000000000000000000000000000000000000000000"]);
 // Tuning: host-boundary regexes let dotted domains and IPs match inside URLs and command lines. Escape any regex metacharacters in unusual indicator values.
-let domainRegex = strcat(@"(?i)(^|[^a-z0-9-])(", replace_string(strcat_array(iocDomains, "|"), ".", @"\."), @")($|[^a-z0-9.-])");
-let iocIpRegex = strcat(@"(?i)(^|[^0-9.])(", replace_string(strcat_array(iocIps, "|"), ".", @"\."), @")($|[^0-9.])");
-let networkHits = DeviceNetworkEvents
-| where Timestamp >= StartTime
-| where RemoteIP in~ (iocIps) or RemoteUrl matches regex domainRegex
-| project Timestamp, TelemetryTable = "DeviceNetworkEvents", DeviceName, AccountName = InitiatingProcessAccountName, IOC = strcat(coalesce(RemoteIP, ""), " ", coalesce(RemoteUrl, "")), Detail = strcat(coalesce(InitiatingProcessFileName, ""), " -> ", coalesce(RemoteUrl, ""), ":", tostring(RemotePort)), ReportId;
-let processHits = DeviceProcessEvents
-| where Timestamp >= StartTime
-| where SHA256 in (iocHashes) or InitiatingProcessSHA256 in (iocHashes) or ProcessCommandLine matches regex domainRegex or ProcessCommandLine matches regex iocIpRegex
-| project Timestamp, TelemetryTable = "DeviceProcessEvents", DeviceName, AccountName, IOC = strcat(coalesce(FileName, ""), " ", coalesce(SHA256, "")), Detail = coalesce(ProcessCommandLine, ""), ReportId;
-let fileHits = DeviceFileEvents
-| where Timestamp >= StartTime
-| where SHA256 in (iocHashes) or FileOriginIP in~ (iocIps) or FileOriginUrl matches regex domainRegex
-| project Timestamp, TelemetryTable = "DeviceFileEvents", DeviceName, AccountName = InitiatingProcessAccountName, IOC = strcat(coalesce(FileOriginIP, ""), " ", coalesce(SHA256, "")), Detail = strcat(coalesce(FileName, ""), " | ", coalesce(FolderPath, ""), " | ", coalesce(FileOriginUrl, "")), ReportId;
-let emailHits = EmailUrlInfo
-| where Timestamp >= StartTime
-| where UrlDomain in~ (iocDomains) or Url matches regex domainRegex
-| project NetworkMessageId, Url, UrlDomain, UrlTime = Timestamp, UrlReportId = ReportId
-| join kind=inner (
-    EmailEvents
-    | where Timestamp >= StartTime
-    | project NetworkMessageId, Subject, SenderFromAddress, RecipientEmailAddress, EmailTime = Timestamp
-) on NetworkMessageId
-| where EmailTime between (UrlTime - 1d .. UrlTime + 1d)
-| project Timestamp = UrlTime, TelemetryTable = "EmailUrlInfo", DeviceName = "", AccountName = RecipientEmailAddress, IOC = UrlDomain, Detail = strcat(coalesce(Subject, ""), " | ", coalesce(SenderFromAddress, ""), " | ", coalesce(Url, "")), ReportId = UrlReportId;
-union networkHits, processHits, fileHits, emailHits
+    (
+        // Network hits cover inline IP and URL-domain indicators.
+        DeviceNetworkEvents
+        | where Timestamp >= ago(30d)
+        | where RemoteIP in~ ("203.0.113.10", "203.0.113.11") or RemoteUrl matches regex strcat(@"(?i)(^|[^a-z0-9-])(", replace_string(strcat_array(dynamic(["malicious.example.invalid", "cdn.example.invalid"]), "|"), ".", @"\."), @")($|[^a-z0-9.-])")
+        | project Timestamp, TelemetryTable = "DeviceNetworkEvents", DeviceName, AccountName = InitiatingProcessAccountName, IOC = strcat(coalesce(RemoteIP, ""), " ", coalesce(RemoteUrl, "")), Detail = strcat(coalesce(InitiatingProcessFileName, ""), " -> ", coalesce(RemoteUrl, ""), ":", tostring(RemotePort)), ReportId
+    ),
+    // Process hits check file hashes and command-line domain or IP boundaries.
+    (
+        DeviceProcessEvents
+        | where Timestamp >= ago(30d)
+        | where SHA256 in ("0000000000000000000000000000000000000000000000000000000000000000") or InitiatingProcessSHA256 in ("0000000000000000000000000000000000000000000000000000000000000000") or ProcessCommandLine matches regex strcat(@"(?i)(^|[^a-z0-9-])(", replace_string(strcat_array(dynamic(["malicious.example.invalid", "cdn.example.invalid"]), "|"), ".", @"\."), @")($|[^a-z0-9.-])") or ProcessCommandLine matches regex strcat(@"(?i)(^|[^0-9.])(", replace_string(strcat_array(dynamic(["203.0.113.10", "203.0.113.11"]), "|"), ".", @"\."), @")($|[^0-9.])")
+        | project Timestamp, TelemetryTable = "DeviceProcessEvents", DeviceName, AccountName, IOC = strcat(coalesce(FileName, ""), " ", coalesce(SHA256, "")), Detail = coalesce(ProcessCommandLine, ""), ReportId
+    ),
+    // File hits cover hash, origin IP, and origin URL indicators.
+    (
+        DeviceFileEvents
+        | where Timestamp >= ago(30d)
+        | where SHA256 in ("0000000000000000000000000000000000000000000000000000000000000000") or FileOriginIP in~ ("203.0.113.10", "203.0.113.11") or FileOriginUrl matches regex strcat(@"(?i)(^|[^a-z0-9-])(", replace_string(strcat_array(dynamic(["malicious.example.invalid", "cdn.example.invalid"]), "|"), ".", @"\."), @")($|[^a-z0-9.-])")
+        | project Timestamp, TelemetryTable = "DeviceFileEvents", DeviceName, AccountName = InitiatingProcessAccountName, IOC = strcat(coalesce(FileOriginIP, ""), " ", coalesce(SHA256, "")), Detail = strcat(coalesce(FileName, ""), " | ", coalesce(FolderPath, ""), " | ", coalesce(FileOriginUrl, "")), ReportId
+    ),
+    // Email URL hits join the message record to recover sender and subject within a one-day window.
+    (
+        EmailUrlInfo
+        | where Timestamp >= ago(30d)
+        | where UrlDomain in~ ("malicious.example.invalid", "cdn.example.invalid") or Url matches regex strcat(@"(?i)(^|[^a-z0-9-])(", replace_string(strcat_array(dynamic(["malicious.example.invalid", "cdn.example.invalid"]), "|"), ".", @"\."), @")($|[^a-z0-9.-])")
+        | project NetworkMessageId, Url, UrlDomain, UrlTime = Timestamp, UrlReportId = ReportId
+        | join kind=inner (
+            EmailEvents
+            | where Timestamp >= ago(30d)
+            | project NetworkMessageId, Subject, SenderFromAddress, RecipientEmailAddress, EmailTime = Timestamp
+        ) on NetworkMessageId
+        | where EmailTime between (UrlTime - 1d .. UrlTime + 1d)
+        | project Timestamp = UrlTime, TelemetryTable = "EmailUrlInfo", DeviceName = "", AccountName = RecipientEmailAddress, IOC = UrlDomain, Detail = strcat(coalesce(Subject, ""), " | ", coalesce(SenderFromAddress, ""), " | ", coalesce(Url, "")), ReportId = UrlReportId
+    )
+// Combine the four telemetry families into one IOC timeline.
 | order by Timestamp desc
 
 
@@ -430,26 +510,31 @@ union networkHits, processHits, fileHits, emailHits
 // MITRE ATT&CK: N/A (triage)
 // Tuning: Adjust the thirty-day activity lookback to the incident window before using totals as scope evidence.
 // ----------------------------------------------------------------------------
-let StartTime = ago(30d);
-let alerts = AlertInfo
-| where Timestamp >= StartTime
-| project AlertId, AlertTitle = Title, Severity, Category, AttackTechniques;
-let evidence = AlertEvidence
-| where Timestamp >= StartTime
+AlertEvidence
+| where Timestamp >= ago(30d)
 | where isnotempty(DeviceId) or isnotempty(AccountObjectId) or isnotempty(AccountUpn)
-| project AlertId, EvidenceTime = Timestamp, DeviceId, DeviceName, AccountObjectId, AccountUpn, RemoteIP, RemoteUrl, FileName, EntityType, EvidenceRole;
-let scope = evidence
-| join kind=inner (alerts) on AlertId
-| summarize AlertCount = dcount(AlertId), AlertTitles = make_set(AlertTitle, 5), Severities = make_set(Severity, 3), Techniques = make_set(AttackTechniques, 5), EvidenceRows = count(), FirstSeen = min(EvidenceTime), LastSeen = max(EvidenceTime) by DeviceId, DeviceName, AccountObjectId, AccountUpn;
-let deviceActivity = DeviceProcessEvents
-| where Timestamp >= StartTime
-| summarize ProcessEvents = count(), DistinctProcesses = dcount(FileName), DistinctParents = dcount(InitiatingProcessFileName) by DeviceId;
-let networkActivity = DeviceNetworkEvents
-| where Timestamp >= StartTime
-| where isnotempty(RemoteIP)
-| summarize NetworkEvents = count(), DistinctRemoteIPs = dcount(RemoteIP), SampleRemoteIP = any(RemoteIP) by DeviceId;
-scope
-| join kind=leftouter (deviceActivity) on DeviceId
-| join kind=leftouter (networkActivity) on DeviceId
+| project AlertId, EvidenceTime = Timestamp, DeviceId, DeviceName, AccountObjectId, AccountUpn, RemoteIP, RemoteUrl, FileName, EntityType, EvidenceRole
+// Join alert metadata to each evidence row before folding scope.
+| join kind=inner (
+    AlertInfo
+    | where Timestamp >= ago(30d)
+    | project AlertId, AlertTitle = Title, Severity, Category, AttackTechniques
+) on AlertId
+// Fold alert evidence into one scope row per device and account pair.
+| summarize AlertCount = dcount(AlertId), AlertTitles = make_set(AlertTitle, 5), Severities = make_set(Severity, 3), Techniques = make_set(AttackTechniques, 5), EvidenceRows = count(), FirstSeen = min(EvidenceTime), LastSeen = max(EvidenceTime) by DeviceId, DeviceName, AccountObjectId, AccountUpn
+// Thirty-day process activity adds breadth without changing scope rows.
+// Left outer join keeps account-only scope rows that have no device activity.
+| join kind=leftouter (
+    DeviceProcessEvents
+    | where Timestamp >= ago(30d)
+    | summarize ProcessEvents = count(), DistinctProcesses = dcount(FileName), DistinctParents = dcount(InitiatingProcessFileName) by DeviceId
+) on DeviceId
+// Network counts add remote breadth while retaining every scope row.
+| join kind=leftouter (
+    DeviceNetworkEvents
+    | where Timestamp >= ago(30d)
+    | where isnotempty(RemoteIP)
+    | summarize NetworkEvents = count(), DistinctRemoteIPs = dcount(RemoteIP), SampleRemoteIP = any(RemoteIP) by DeviceId
+) on DeviceId
 | project DeviceName, DeviceId, AccountUpn, AccountObjectId, AlertCount, AlertTitles, Severities, Techniques, EvidenceRows, FirstSeen, LastSeen, ProcessEvents, DistinctProcesses, DistinctParents, NetworkEvents, DistinctRemoteIPs, SampleRemoteIP
 | order by AlertCount desc

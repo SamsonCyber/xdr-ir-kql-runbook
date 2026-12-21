@@ -1,27 +1,45 @@
 // ============================================================================
+// Microsoft Defender XDR IR KQL Runbook
 // File: 05_lateral_movement_and_remote_access_ir.kql
 // Domain: 05 - Lateral movement and remote access
-// Purpose: Triage and hunt queries for RDP, SMB, WinRM, WMI, PsExec-style
-//   service creation, remote scheduled tasks, DCOM/MMC execution, SSH and
-//   remote access tools, account and host discovery, port sweeps, and
-//   first-seen remote logon relationships.
-// Design rules: Filter Timestamp first. Single-table queries with explicit
-//   thresholds are CustomDetection-Ready. Joins, baselines, and fleet-level
-//   summaries are Hunting-Only. Columns verified against schema/xdr_tables.json.
+// Purpose: Triage and hunt queries for RDP, SMB, WinRM, WMI, PsExec-style service creation, remote scheduled tasks, DCOM and MMC execution, SSH, remote access tools, host discovery, port sweeps, and first-seen remote logon relationships.
+// Coverage: DeviceLogonEvents remote logons and failures, DeviceProcessEvents remote session and remote execution command lines, DeviceNetworkEvents internal sweep failures, DeviceFileEvents PsExec service artifacts, and IdentityLogonEvents domain logon failures.
+// Tables: DeviceFileEvents, DeviceLogonEvents, DeviceNetworkEvents, DeviceProcessEvents, IdentityLogonEvents
+// Design rules:
+//   - Defender XDR Advanced Hunting tables only (schema/xdr_tables.json).
+//   - Every query filters Timestamp first with ago() or datetime().
+//   - One standalone query per block; two blank lines between queries.
+//   - Complex queries carry inline comments explaining stages and thresholds.
+//   - No containment actions or automatic response logic.
 // Classification summary: 11 CustomDetection-Ready, 6 Hunting-Only.
+// Tier summary: T1=3, T2=10, T3=3, T4=1.
+// Sections:
+//   1. RDP and SMB remote logon triage
+//   2. Remote execution and service-based movement
+//   3. Remote access tooling and host discovery
+//   4. Sweep, logon anomaly, and chain correlation
 // ============================================================================
+
+
+// ============================================================================
+// SECTION 1: RDP and SMB remote logon triage
+// Covers: 5.1, 5.2, 5.3
+// Focus: Triage successful and failed remote logon activity before chasing execution artifacts.
+// ============================================================================
+
 
 // ----------------------------------------------------------------------------
 // Query 5.1 [Tier 1]: Successful RDP logons
 // Classification: CustomDetection-Ready
 // What it catches: Successful remote interactive logons (LogonType RemoteInteractive) across the estate.
 // MITRE ATT&CK: T1021.001
+// Tuning: Baseline approved RDP jump hosts and helpdesk accounts; exclude known administrative source IPs after review.
 // ----------------------------------------------------------------------------
-let StartTime = ago(7d);
 DeviceLogonEvents
-| where Timestamp >= StartTime and ActionType == "LogonSuccess" and LogonType in~ ("RemoteInteractive")
+| where Timestamp >= ago(7d) and ActionType == "LogonSuccess" and LogonType in~ ("RemoteInteractive")
 | project Timestamp, DeviceId, DeviceName, AccountName, AccountDomain, RemoteIP, RemoteDeviceName, LogonId, ReportId
 | order by Timestamp desc
+
 
 // ----------------------------------------------------------------------------
 // Query 5.2 [Tier 1]: SMB and network logons
@@ -30,30 +48,40 @@ DeviceLogonEvents
 // MITRE ATT&CK: T1021.002
 // Tuning: Exclude known backup, scanner, and management service accounts after baseline review.
 // ----------------------------------------------------------------------------
-let StartTime = ago(7d);
 DeviceLogonEvents
-| where Timestamp >= StartTime and ActionType == "LogonSuccess" and LogonType in~ ("Network")
+| where Timestamp >= ago(7d) and ActionType == "LogonSuccess" and LogonType in~ ("Network")
 | project Timestamp, DeviceId, DeviceName, AccountName, AccountDomain, RemoteIP, RemoteDeviceName, IsLocalAdmin, LogonId, ReportId
 | order by Timestamp desc
+
 
 // ----------------------------------------------------------------------------
 // Query 5.3 [Tier 3]: Failed RDP logons followed by success from the same source
 // Classification: Hunting-Only
 // What it catches: Password spray or brute force against RDP that succeeds shortly after repeated failures.
 // MITRE ATT&CK: T1110, T1021.001
+// Tuning: The 30 minute follow-up window is a starting value. Exclude service accounts and authorized RDP testing.
 // ----------------------------------------------------------------------------
-let StartTime = ago(7d);
-let failedRdp = DeviceLogonEvents
-    | where Timestamp >= StartTime and ActionType == "LogonFailed" and LogonType in~ ("RemoteInteractive")
-    | summarize Failures = count(), FirstFailure = min(Timestamp), LastFailure = max(Timestamp) by DeviceId, DeviceName, AccountName, RemoteIP;
-let successRdp = DeviceLogonEvents
-    | where Timestamp >= StartTime and ActionType == "LogonSuccess" and LogonType in~ ("RemoteInteractive")
-    | project SuccessTime = Timestamp, DeviceId, DeviceName, AccountName, RemoteIP, LogonId, ReportId;
-successRdp
-| join kind=inner failedRdp on DeviceId, AccountName, RemoteIP
+// Stage 1: collect successful RDP logons to match against the failure history.
+DeviceLogonEvents
+| where Timestamp >= ago(7d) and ActionType == "LogonSuccess" and LogonType in~ ("RemoteInteractive")
+| project SuccessTime = Timestamp, DeviceId, DeviceName, AccountName, RemoteIP, LogonId, ReportId
+// Stage 2: join inline failed RDP logons and keep the last failure per device, account, and source IP.
+| join kind=inner (
+    DeviceLogonEvents
+    | where Timestamp >= ago(7d) and ActionType == "LogonFailed" and LogonType in~ ("RemoteInteractive")
+    | summarize Failures = count(), FirstFailure = min(Timestamp), LastFailure = max(Timestamp) by DeviceId, DeviceName, AccountName, RemoteIP
+) on DeviceId, AccountName, RemoteIP
 | where SuccessTime >= LastFailure and SuccessTime <= LastFailure + 30m
 | project Timestamp = SuccessTime, DeviceId, DeviceName, AccountName, RemoteIP, LogonId, Failures, FirstFailure, LastFailure, ReportId
 | order by Timestamp desc
+
+
+// ============================================================================
+// SECTION 2: Remote execution and service-based movement
+// Covers: 5.4, 5.5, 5.6, 5.7, 5.8, 5.9
+// Focus: Identify remote session, service, task, and DCOM execution patterns on managed endpoints.
+// ============================================================================
+
 
 // ----------------------------------------------------------------------------
 // Query 5.4 [Tier 2]: Remote session process execution (WinRM and remote WMI)
@@ -62,24 +90,25 @@ successRdp
 // MITRE ATT&CK: T1021.006, T1047
 // Tuning: Playbook and management platforms can generate remote sessions. Baseline approved tooling.
 // ----------------------------------------------------------------------------
-let StartTime = ago(7d);
 DeviceProcessEvents
-| where Timestamp >= StartTime and IsProcessRemoteSession == true
+| where Timestamp >= ago(7d) and IsProcessRemoteSession == true
 | project Timestamp, DeviceId, DeviceName, AccountName, FileName, ProcessCommandLine, InitiatingProcessFileName, ProcessRemoteSessionDeviceName, ProcessRemoteSessionIP, ReportId
 | order by Timestamp desc
+
 
 // ----------------------------------------------------------------------------
 // Query 5.5 [Tier 2]: PsExec service binary activity
 // Classification: CustomDetection-Ready
 // What it catches: Writes or execution involving the PsExec service binary PSEXESVC.
 // MITRE ATT&CK: T1569.002, T1021.002
+// Tuning: Confirm approved PsExec or deployment tooling and exclude its service accounts and source hosts.
 // ----------------------------------------------------------------------------
-let StartTime = ago(7d);
 DeviceFileEvents
-| where Timestamp >= StartTime
+| where Timestamp >= ago(7d)
 | where FileName =~ "PSEXESVC.exe" or FolderPath contains "PSEXESVC"
 | project Timestamp, DeviceId, DeviceName, ActionType, FileName, FolderPath, InitiatingProcessFileName, InitiatingProcessCommandLine, InitiatingProcessAccountName, ReportId
 | order by Timestamp desc
+
 
 // ----------------------------------------------------------------------------
 // Query 5.6 [Tier 2]: Service creation with suspicious sc.exe usage
@@ -88,39 +117,41 @@ DeviceFileEvents
 // MITRE ATT&CK: T1569.002, T1543.003
 // Tuning: Add approved installer paths and software deployment accounts to the exclusion list.
 // ----------------------------------------------------------------------------
-let StartTime = ago(7d);
 DeviceProcessEvents
-| where Timestamp >= StartTime and FileName =~ "sc.exe"
+| where Timestamp >= ago(7d) and FileName =~ "sc.exe"
 | where ProcessCommandLine contains "create"
 | where ProcessCommandLine contains "binPath" or ProcessCommandLine contains "\\\\" or ProcessCommandLine contains "cmd.exe" or ProcessCommandLine contains "powershell"
 | project Timestamp, DeviceId, DeviceName, AccountName, ProcessCommandLine, InitiatingProcessFileName, InitiatingProcessCommandLine, ReportId
 | order by Timestamp desc
+
 
 // ----------------------------------------------------------------------------
 // Query 5.7 [Tier 2]: Remote scheduled task creation with schtasks /s
 // Classification: CustomDetection-Ready
 // What it catches: schtasks.exe used with the /s switch to create or run a task on a remote host.
 // MITRE ATT&CK: T1053.005, T1021.002
+// Tuning: Add approved remote task management scripts, backup jobs, and deployment accounts to exclusions.
 // ----------------------------------------------------------------------------
-let StartTime = ago(7d);
 DeviceProcessEvents
-| where Timestamp >= StartTime and FileName =~ "schtasks.exe"
+| where Timestamp >= ago(7d) and FileName =~ "schtasks.exe"
 | where ProcessCommandLine contains "/s " or ProcessCommandLine contains "/S "
 | project Timestamp, DeviceId, DeviceName, AccountName, ProcessCommandLine, InitiatingProcessFileName, InitiatingProcessCommandLine, ReportId
 | order by Timestamp desc
+
 
 // ----------------------------------------------------------------------------
 // Query 5.8 [Tier 2]: WMI remote process creation with wmic /node
 // Classification: CustomDetection-Ready
 // What it catches: wmic.exe invoked with /node to create processes or run commands on another host.
 // MITRE ATT&CK: T1047, T1021.006
+// Tuning: Exclude approved WMI inventory and configuration management accounts and management hosts.
 // ----------------------------------------------------------------------------
-let StartTime = ago(7d);
 DeviceProcessEvents
-| where Timestamp >= StartTime and FileName =~ "wmic.exe"
+| where Timestamp >= ago(7d) and FileName =~ "wmic.exe"
 | where ProcessCommandLine contains "/node"
 | project Timestamp, DeviceId, DeviceName, AccountName, ProcessCommandLine, InitiatingProcessFileName, InitiatingProcessCommandLine, ReportId
 | order by Timestamp desc
+
 
 // ----------------------------------------------------------------------------
 // Query 5.9 [Tier 2]: DCOM surrogate and MMC remote execution patterns
@@ -129,15 +160,22 @@ DeviceProcessEvents
 // MITRE ATT&CK: T1021.003, T1047
 // Tuning: Some endpoint management tools use mmc.exe or dllhost.exe. Confirm parent and command line.
 // ----------------------------------------------------------------------------
-let StartTime = ago(7d);
 DeviceProcessEvents
-| where Timestamp >= StartTime
+| where Timestamp >= ago(7d)
 | where (InitiatingProcessFileName =~ "dllhost.exe" and FileName in~ ("cmd.exe", "powershell.exe", "pwsh.exe", "wscript.exe", "cscript.exe", "mshta.exe", "rundll32.exe"))
     or (InitiatingProcessFileName =~ "mmc.exe" and FileName in~ ("cmd.exe", "powershell.exe", "pwsh.exe", "wscript.exe", "cscript.exe", "net.exe"))
     or ProcessCommandLine contains "mmc.exe /computer="
     or (InitiatingProcessFileName =~ "mmc.exe" and ProcessCommandLine contains "/computer")
 | project Timestamp, DeviceId, DeviceName, AccountName, FileName, ProcessCommandLine, InitiatingProcessFileName, InitiatingProcessCommandLine, ReportId
 | order by Timestamp desc
+
+
+// ============================================================================
+// SECTION 3: Remote access tooling and host discovery
+// Covers: 5.10, 5.11, 5.12
+// Focus: Surface SSH clients, remote access tools, and share or domain trust discovery commands.
+// ============================================================================
+
 
 // ----------------------------------------------------------------------------
 // Query 5.10 [Tier 1]: SSH client execution
@@ -146,12 +184,12 @@ DeviceProcessEvents
 // MITRE ATT&CK: T1021.004
 // Tuning: Exclude approved admin jump hosts and automation accounts.
 // ----------------------------------------------------------------------------
-let StartTime = ago(7d);
 DeviceProcessEvents
-| where Timestamp >= StartTime
+| where Timestamp >= ago(7d)
 | where FileName in~ ("ssh.exe", "plink.exe", "putty.exe", "pscp.exe", "scp.exe", "sftp.exe")
 | project Timestamp, DeviceId, DeviceName, AccountName, FileName, ProcessCommandLine, InitiatingProcessFileName, ReportId
 | order by Timestamp desc
+
 
 // ----------------------------------------------------------------------------
 // Query 5.11 [Tier 2]: Remote access and remote desktop tool usage
@@ -160,26 +198,34 @@ DeviceProcessEvents
 // MITRE ATT&CK: T1219, T1021.005
 // Tuning: Remove tools approved by IT and add their signed binaries to an allowlist.
 // ----------------------------------------------------------------------------
-let StartTime = ago(7d);
 DeviceProcessEvents
-| where Timestamp >= StartTime
+| where Timestamp >= ago(7d)
 | where FileName in~ ("vncviewer.exe", "winvnc.exe", "tvnserver.exe", "tvnviewer.exe", "anydesk.exe", "teamviewer.exe", "teamviewer_service.exe", "splashtopstreamer.exe", "srstrace.exe", "screenconnect.clientservice.exe", "rustdesk.exe", "remoteutilities.exe", "rutserv.exe", "ateraagent.exe", "logmein.exe", "lmiguardiansvc.exe")
 | project Timestamp, DeviceId, DeviceName, AccountName, FileName, FolderPath, ProcessCommandLine, InitiatingProcessFileName, ReportId
 | order by Timestamp desc
+
 
 // ----------------------------------------------------------------------------
 // Query 5.12 [Tier 2]: SMB share and domain trust discovery
 // Classification: CustomDetection-Ready
 // What it catches: net use, net view, and nltest commands used to enumerate shares and domain trusts.
 // MITRE ATT&CK: T1135, T1018
+// Tuning: Exclude login scripts and approved share discovery tools; confirm net.exe and nltest.exe paths.
 // ----------------------------------------------------------------------------
-let StartTime = ago(7d);
 DeviceProcessEvents
-| where Timestamp >= StartTime
+| where Timestamp >= ago(7d)
 | where (FileName in~ ("net.exe", "net1.exe") and (ProcessCommandLine contains " use " or ProcessCommandLine contains " view" or ProcessCommandLine contains " share"))
     or (FileName =~ "nltest.exe" and (ProcessCommandLine contains "domain_trusts" or ProcessCommandLine contains "dclist" or ProcessCommandLine contains "domain_controllers"))
 | project Timestamp, DeviceId, DeviceName, AccountName, FileName, ProcessCommandLine, InitiatingProcessFileName, ReportId
 | order by Timestamp desc
+
+
+// ============================================================================
+// SECTION 4: Sweep, logon anomaly, and chain correlation
+// Covers: 5.13, 5.14, 5.15, 5.16, 5.17
+// Focus: Correlate internal sweeps, logon failures, first-seen pairs, and remote-session execution into a movement path.
+// ============================================================================
+
 
 // ----------------------------------------------------------------------------
 // Query 5.13 [Tier 3]: Internal host port sweep
@@ -188,13 +234,16 @@ DeviceProcessEvents
 // MITRE ATT&CK: T1046
 // Tuning: Vulnerability scanners and asset discovery tools can match. Exclude approved scanner devices.
 // ----------------------------------------------------------------------------
-let StartTime = ago(7d);
 DeviceNetworkEvents
-| where Timestamp >= StartTime and ActionType == "ConnectionFailed"
+| where Timestamp >= ago(7d) and ActionType == "ConnectionFailed"
+// Restrict to RFC1918 destinations so internet failures do not dominate the internal sweep signal.
 | where RemoteIP matches regex @"^(10\.|192\.168\.|172\.(1[6-9]|2[0-9]|3[0-1])\.)"
+// Count distinct failed targets and ports per device and process in one-hour buckets.
 | summarize FailedTargets = dcount(RemoteIP), FailedPorts = dcount(RemotePort), Failures = count() by DeviceId, DeviceName, InitiatingProcessFileName, TimeBin = bin(Timestamp, 1h)
+// Threshold: at least ten failed internal targets and twenty-five failures in the same hour.
 | where FailedTargets >= 10 and Failures >= 25
 | order by FailedTargets desc
+
 
 // ----------------------------------------------------------------------------
 // Query 5.14 [Tier 2]: Anomalous remote logon failure burst
@@ -203,12 +252,12 @@ DeviceNetworkEvents
 // MITRE ATT&CK: T1110.001, T1021.001
 // Tuning: Raise the threshold if internet-facing RDP or VPN concentrators are in scope.
 // ----------------------------------------------------------------------------
-let StartTime = ago(7d);
 DeviceLogonEvents
-| where Timestamp >= StartTime and ActionType == "LogonFailed" and LogonType in~ ("RemoteInteractive", "Network")
+| where Timestamp >= ago(7d) and ActionType == "LogonFailed" and LogonType in~ ("RemoteInteractive", "Network")
 | summarize Failures = count(), Accounts = dcount(AccountName), FirstAttempt = min(Timestamp), LastAttempt = max(Timestamp) by RemoteIP, DeviceId, DeviceName
 | where Failures >= 5
 | order by Failures desc
+
 
 // ----------------------------------------------------------------------------
 // Query 5.15 [Tier 3]: First-seen remote logon account and device pairs
@@ -217,19 +266,20 @@ DeviceLogonEvents
 // MITRE ATT&CK: T1078, T1021.001, T1021.002
 // Tuning: Compare against at least 14 days of baseline. New devices generate expected pairs.
 // ----------------------------------------------------------------------------
-let StartTime = ago(30d);
-let BaselineCutoff = ago(1d);
-let baselinePairs = DeviceLogonEvents
-    | where Timestamp >= StartTime and Timestamp < BaselineCutoff and ActionType == "LogonSuccess" and LogonType in~ ("RemoteInteractive", "Network")
-    | distinct AccountName, DeviceName;
-let recentPairs = DeviceLogonEvents
-    | where Timestamp >= BaselineCutoff and ActionType == "LogonSuccess" and LogonType in~ ("RemoteInteractive", "Network")
-    | summarize FirstSeen = min(Timestamp), Connections = count(), RemoteIPs = make_set(RemoteIP, 5) by AccountName, DeviceName
-    | where isnotempty(AccountName);
-recentPairs
-| join kind=leftanti baselinePairs on AccountName, DeviceName
+// Summarize the last day of remote logons and retain the first seen time per pair.
+DeviceLogonEvents
+| where Timestamp >= ago(1d) and ActionType == "LogonSuccess" and LogonType in~ ("RemoteInteractive", "Network")
+| summarize FirstSeen = min(Timestamp), Connections = count(), RemoteIPs = make_set(RemoteIP, 5) by AccountName, DeviceName
+| where isnotempty(AccountName)
+// Anti-join against a 29-day baseline of account and device pairs so only new relationships remain.
+| join kind=leftanti (
+    DeviceLogonEvents
+    | where Timestamp >= ago(30d) and Timestamp < ago(1d) and ActionType == "LogonSuccess" and LogonType in~ ("RemoteInteractive", "Network")
+    | distinct AccountName, DeviceName
+) on AccountName, DeviceName
 | project Timestamp = FirstSeen, AccountName, DeviceName, Connections, RemoteIPs
 | order by Timestamp desc
+
 
 // ----------------------------------------------------------------------------
 // Query 5.16 [Tier 4]: Lateral movement chain pivot
@@ -238,18 +288,20 @@ recentPairs
 // MITRE ATT&CK: T1021, T1059, T1047
 // Tuning: Adjust the 15 minute window for slow administrative workflows.
 // ----------------------------------------------------------------------------
-let StartTime = ago(7d);
-let remoteLogons = DeviceLogonEvents
-    | where Timestamp >= StartTime and ActionType == "LogonSuccess" and LogonType in~ ("RemoteInteractive", "Network")
-    | project LogonTime = Timestamp, DeviceId, DeviceName, AccountName, RemoteIP, RemoteDeviceName, LogonId;
-let remoteProcesses = DeviceProcessEvents
-    | where Timestamp >= StartTime and IsProcessRemoteSession == true
-    | project ProcTime = Timestamp, DeviceId, DeviceName, AccountName, FileName, ProcessCommandLine, InitiatingProcessFileName, ProcessRemoteSessionDeviceName, ProcessRemoteSessionIP;
-remoteProcesses
-| join kind=inner remoteLogons on DeviceId, AccountName
+// Capture processes created inside a remote session on the target device.
+DeviceProcessEvents
+| where Timestamp >= ago(7d) and IsProcessRemoteSession == true
+| project ProcTime = Timestamp, DeviceId, DeviceName, AccountName, FileName, ProcessCommandLine, InitiatingProcessFileName, ProcessRemoteSessionDeviceName, ProcessRemoteSessionIP
+// Join inline successful remote logons on device and account, then keep process creation within 15 minutes after the logon.
+| join kind=inner (
+    DeviceLogonEvents
+    | where Timestamp >= ago(7d) and ActionType == "LogonSuccess" and LogonType in~ ("RemoteInteractive", "Network")
+    | project LogonTime = Timestamp, DeviceId, DeviceName, AccountName, RemoteIP, RemoteDeviceName, LogonId
+) on DeviceId, AccountName
 | where ProcTime >= LogonTime and ProcTime <= LogonTime + 15m
 | project Timestamp = ProcTime, DeviceId, DeviceName, AccountName, LogonTime, RemoteIP, RemoteDeviceName, LogonId, FileName, ProcessCommandLine, InitiatingProcessFileName, ProcessRemoteSessionDeviceName, ProcessRemoteSessionIP
 | order by Timestamp desc
+
 
 // ----------------------------------------------------------------------------
 // Query 5.17 [Tier 2]: Identity logon failure burst against domain hosts
@@ -258,9 +310,8 @@ remoteProcesses
 // MITRE ATT&CK: T1110.001, T1110.003
 // Tuning: Confirm the source is not a service account, load balancer, or misconfigured host.
 // ----------------------------------------------------------------------------
-let StartTime = ago(7d);
 IdentityLogonEvents
-| where Timestamp >= StartTime and ActionType == "LogonFailed" and Protocol in~ ("NTLM", "Kerberos")
+| where Timestamp >= ago(7d) and ActionType == "LogonFailed" and Protocol in~ ("NTLM", "Kerberos")
 | summarize Failures = count(), TargetHosts = dcount(DestinationDeviceName), TargetAccounts = dcount(AccountName), FirstAttempt = min(Timestamp), LastAttempt = max(Timestamp) by IPAddress, AccountDomain
 | where Failures >= 10 and TargetHosts >= 2
 | order by Failures desc

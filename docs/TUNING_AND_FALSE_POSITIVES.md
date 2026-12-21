@@ -299,7 +299,7 @@ Read each row as "start here and verify from your baseline".
 
 1. Confirm the query is `CustomDetection-Ready` in its header. If it is `Hunting-Only`, do not convert it; either split a single-table detection out of it or keep hunting.
 2. Run the short and long baselines in Section 1.
-3. Remove the `let StartTime` line and the trailing `order by` per the standard, or let the rule editor manage lookback.
+3. Remove the trailing `order by` per the standard; queries already have inline ago()/datetime() windows and no let declarations.
 4. Keep the evidence projection. Do not replace it with a count-only summary.
 5. Add approved exclusions with reasons and review dates.
 6. Record the baseline, the threshold, and the sample rows in the tuning worksheet.

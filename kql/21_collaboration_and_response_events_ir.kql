@@ -1,0 +1,191 @@
+// ============================================================================
+// Microsoft Defender XDR IR KQL Runbook
+// File: 21_collaboration_and_response_events_ir.kql
+// Domain: Teams calls, message content, and Defender response telemetry
+// Purpose: Hunt suspicious Teams call activity, sensitive or external message content, and Defender disruption and response telemetry during incident response.
+// Coverage: External and consumer call participants, failed call activity, call join links and unusual call activity, call platform and tenant review, sensitive-message keyword sweeps for credentials, MFA codes, payments, and gift cards, consumer-domain senders, high-volume message senders, channel and thread keyword concentration, Defender response action and policy events, and block, failed-request, and off-policy device review.
+// Tables: CallActivityEvents, DisruptionAndResponseEvents, MessageContents
+// Design rules:
+//   - Defender XDR Advanced Hunting tables only (schema/xdr_tables.json).
+//   - Every query filters ActivityTimestamp or Timestamp first with ago().
+//   - One standalone query per block; two blank lines between queries.
+//   - No let declarations; all literals, time windows, and filters are inline.
+//   - Complex queries carry inline comments explaining stages and thresholds.
+//   - No containment actions or automatic response logic.
+//   - CustomDetection-Ready queries use one table with no join or union.
+// Classification summary: 5 CustomDetection-Ready, 5 Hunting-Only.
+// Tier summary: T1=2, T2=6, T3=2, T4=0.
+// Sections:
+//   1. Call activity triage: external, failed, and unusual calls
+//   2. Sensitive messages, consumer senders, and message volume patterns
+//   3. Defender disruption, response actions, and policy events
+// ============================================================================
+
+
+// ============================================================================
+// SECTION 1: Call activity triage: external, failed, and unusual calls
+// Covers: 21.1, 21.2, 21.3, 21.4
+// Focus: Find external and consumer callers, failed call activity, join links, and unusual platform or tenant combinations.
+// ============================================================================
+
+// ----------------------------------------------------------------------------
+// Query 21.1 [Tier 1]: External and consumer-account call participants
+// Classification: CustomDetection-Ready
+// What it catches: Teams call activity in the last seven days where the initiator is not an Entra-provisioned account, including consumer, PSTN, and unauthenticated callers.
+// MITRE ATT&CK: T1566.004, T1078
+// Tuning: Consumer, PSTN, and guest callers are normal in external collaboration; baseline approved partner tenants and dial-in numbers before alerting.
+// ----------------------------------------------------------------------------
+CallActivityEvents
+| where ActivityTimestamp >= ago(7d)
+| where isnotempty(ActivityInitiatorAccountType) and ActivityInitiatorAccountType !~ "Entra"
+| project Timestamp = ActivityTimestamp, CallId, ActivityId, ActivityType, ActivityStatus, CallType, CallName, CallJoinUrl, ActivityInitiatorUpn, ActivityInitiatorDisplayName, ActivityInitiatorAccountType, ActivityInitiatorMembershipType, ActivityInitiatorTenantDisplayName, OriginatorUpn, ActivityRecipientUpn
+| order by Timestamp desc
+
+
+// ----------------------------------------------------------------------------
+// Query 21.2 [Tier 1]: Failed call activities by initiator and recipient
+// Classification: CustomDetection-Ready
+// What it catches: Teams call activities in the last seven days whose ActivityStatus is not Success, with the call type, initiator, recipient, and join URL.
+// MITRE ATT&CK: N/A (triage)
+// Tuning: Confirm ActivityStatus values in the portal schema; client disconnects and canceled invites generate failures that need initiator and recipient context.
+// ----------------------------------------------------------------------------
+CallActivityEvents
+| where ActivityTimestamp >= ago(7d)
+| where isnotempty(ActivityStatus) and ActivityStatus !~ "Success"
+| project Timestamp = ActivityTimestamp, CallId, ActivityId, ActivityType, ActivityStatus, CallType, CallJoinUrl, ActivityInitiatorUpn, ActivityInitiatorDisplayName, ActivityInitiatorAccountType, ActivityInitiatorTenantDisplayName, ActivityRecipientUpn, ActivityDetail
+| order by Timestamp desc
+
+
+// ----------------------------------------------------------------------------
+// Query 21.3 [Tier 2]: Join links and calls started by consumer, PSTN, or unauthenticated initiators
+// Classification: CustomDetection-Ready
+// What it catches: Call activity with a join URL where the initiator is a consumer, PSTN, or unauthenticated account.
+// MITRE ATT&CK: T1566.004
+// Tuning: Verify approved dial-in bridges, partner guest tenants, and consumer test accounts before treating these calls as suspicious.
+// ----------------------------------------------------------------------------
+CallActivityEvents
+| where ActivityTimestamp >= ago(7d)
+| where ActivityInitiatorAccountType in~ ("consumer", "Public Switched Telephone Network", "Unauthenticated")
+| where isnotempty(CallJoinUrl)
+| project Timestamp = ActivityTimestamp, CallId, ActivityId, ActivityType, ActivityStatus, CallType, CallName, CallJoinUrl, ActivityInitiatorUpn, ActivityInitiatorDisplayName, ActivityInitiatorPhoneNumber, ActivityInitiatorAccountType, ActivityInitiatorTenantDisplayName, OriginatorUpn, ActivityRecipientUpn
+| order by Timestamp desc
+
+
+// ----------------------------------------------------------------------------
+// Query 21.4 [Tier 2]: Non-Entra call activity by platform, tenant, and membership
+// Classification: Hunting-Only
+// What it catches: A platform, tenant, and membership summary of call activity started by non-Entra accounts in the last seven days.
+// MITRE ATT&CK: N/A (triage)
+// Tuning: Platform and tenant labels depend on Teams client telemetry; review any unexpected platform or tenant combination with the business owner before escalating.
+// ----------------------------------------------------------------------------
+CallActivityEvents
+| where ActivityTimestamp >= ago(7d)
+| where isnotempty(ActivityInitiatorAccountType) and ActivityInitiatorAccountType !~ "Entra"
+| summarize Events = count(), Calls = dcount(CallId), Initiators = dcount(ActivityInitiatorId), LastSeen = max(ActivityTimestamp) by ActivityInitiatorPlatformName, ActivityInitiatorPlatformCategory, ActivityInitiatorTenantDisplayName, ActivityInitiatorMembershipType
+| project Timestamp = LastSeen, ActivityInitiatorPlatformName, ActivityInitiatorPlatformCategory, ActivityInitiatorTenantDisplayName, ActivityInitiatorMembershipType, Events, Calls, Initiators
+| order by Events desc
+
+
+// ============================================================================
+// SECTION 2: Sensitive messages, consumer senders, and message volume patterns
+// Covers: 21.5, 21.6, 21.7, 21.8
+// Focus: Search message snippets for credential, MFA, payment, and gift-card terms; flag consumer-domain senders, high-volume senders, and keyword-heavy threads.
+// ============================================================================
+
+// ----------------------------------------------------------------------------
+// Query 21.5 [Tier 2]: Sensitive-message keyword sweep for credentials, MFA codes, and payments
+// Classification: Hunting-Only
+// What it catches: Teams messages in the last seven days whose snippet mentions passwords, MFA or verification codes, payment terms, or gift cards.
+// MITRE ATT&CK: T1552, T1566
+// Tuning: MessageSnippet is a short excerpt and keyword matches are noisy; review thread context, sender relationship, and business purpose, and confirm message-content retention in your tenant before relying on this sweep.
+// ----------------------------------------------------------------------------
+MessageContents
+| where Timestamp >= ago(7d)
+| where MessageSnippet contains "password" or MessageSnippet contains "passcode" or MessageSnippet contains "one-time" or MessageSnippet contains "verification code" or MessageSnippet contains "mfa" or MessageSnippet contains "otp" or MessageSnippet contains "gift card" or MessageSnippet contains "wire transfer" or MessageSnippet contains "bank account" or MessageSnippet contains "routing number"
+| project Timestamp, TeamsMessageId, ThreadId, ThreadName, ThreadType, SenderEmailAddress, SenderObjectId, MessageSnippet
+| order by Timestamp desc
+
+
+// ----------------------------------------------------------------------------
+// Query 21.6 [Tier 2]: Consumer-domain senders posting links or credential terms
+// Classification: CustomDetection-Ready
+// What it catches: Teams messages in the last seven days from consumer email domains whose snippet includes a link or credential, MFA, payment, or gift-card terms.
+// MITRE ATT&CK: T1566
+// Tuning: Consumer-domain senders are often legitimate guests; confirm the sender's guest membership, the thread type, and the business context before escalating.
+// ----------------------------------------------------------------------------
+MessageContents
+| where Timestamp >= ago(7d)
+| where SenderEmailAddress endswith "@gmail.com" or SenderEmailAddress endswith "@outlook.com" or SenderEmailAddress endswith "@hotmail.com" or SenderEmailAddress endswith "@yahoo.com" or SenderEmailAddress endswith "@icloud.com" or SenderEmailAddress endswith "@proton.me"
+| where MessageSnippet contains "http://" or MessageSnippet contains "https://" or MessageSnippet contains "password" or MessageSnippet contains "verification code" or MessageSnippet contains "mfa" or MessageSnippet contains "gift card" or MessageSnippet contains "payment"
+| project Timestamp, TeamsMessageId, ThreadId, ThreadName, ThreadType, SenderEmailAddress, SenderObjectId, MessageSnippet
+| order by Timestamp desc
+
+
+// ----------------------------------------------------------------------------
+// Query 21.7 [Tier 2]: High-volume message senders across many threads
+// Classification: Hunting-Only
+// What it catches: Senders whose messages in the last seven days reach at least 100 messages across at least 10 threads.
+// MITRE ATT&CK: N/A (triage)
+// Tuning: Raise or lower the message and thread thresholds for announcement accounts, bots, and automated notification senders; confirm the sender role before flagging volume.
+// ----------------------------------------------------------------------------
+MessageContents
+| where Timestamp >= ago(7d)
+| summarize Messages = count(), Threads = dcount(ThreadId), FirstSeen = min(Timestamp), LastSeen = max(Timestamp), SampleSnippet = take_any(MessageSnippet) by SenderEmailAddress, SenderObjectId
+| where Messages >= 100 and Threads >= 10
+| project Timestamp = LastSeen, SenderEmailAddress, SenderObjectId, Messages, Threads, FirstSeen, LastSeen, SampleSnippet
+| order by Messages desc
+
+
+// ----------------------------------------------------------------------------
+// Query 21.8 [Tier 3]: Threads with repeated credential or payment keywords
+// Classification: Hunting-Only
+// What it catches: Channel and chat threads in the last seven days whose messages repeatedly mention credentials, verification codes, or payment terms.
+// MITRE ATT&CK: T1566
+// Tuning: Thread counts depend on message volume and retention; review channel membership, guest senders, and the sampled snippet before escalation.
+// ----------------------------------------------------------------------------
+MessageContents
+| where Timestamp >= ago(7d)
+// Stage 1: keep messages that mention credential, verification, or payment terms.
+| where MessageSnippet contains "password" or MessageSnippet contains "verification code" or MessageSnippet contains "one-time" or MessageSnippet contains "gift card" or MessageSnippet contains "wire transfer"
+// Stage 2: roll the keyword matches up by thread so repeated sender behavior stands out.
+| summarize Messages = count(), Senders = dcount(SenderEmailAddress), FirstSeen = min(Timestamp), LastSeen = max(Timestamp), SampleSnippet = take_any(MessageSnippet) by ThreadId, ThreadName, ThreadType
+| where Messages >= 5
+| project Timestamp = LastSeen, ThreadId, ThreadName, ThreadType, Messages, Senders, FirstSeen, LastSeen, SampleSnippet
+| order by Messages desc
+
+
+// ============================================================================
+// SECTION 3: Defender disruption, response actions, and policy events
+// Covers: 21.9, 21.10
+// Focus: Review response action and policy events, active block or prevent outcomes, failed or skipped requests, and off-policy devices.
+// ============================================================================
+
+// ----------------------------------------------------------------------------
+// Query 21.9 [Tier 2]: Recent Defender response action and policy events
+// Classification: CustomDetection-Ready
+// What it catches: Defender disruption and response events from the last seven days, including action request outcomes, blocks, preventions, and policy updates with device, policy, alert, and failure context.
+// MITRE ATT&CK: N/A (triage)
+// Tuning: The Preview action request ReportType values depend on tenant onboarding; confirm which ReportType values are populated before enabling a detection.
+// ----------------------------------------------------------------------------
+DisruptionAndResponseEvents
+| where Timestamp >= ago(7d)
+| where ReportType in~ ("ActionRequestSucceeded", "ActionRequestFailed", "ActionRequestSkipped", "PolicyUpdated", "Prevented", "Blocked")
+| project Timestamp, DeviceId, DeviceName, TargetDeviceId, TargetDeviceName, ActionType, ReportType, PolicyName, IsPolicyOn, ActionReason, FailureReason, AlertId, AccountObjectId, ApplicationId, SourceUserName, SourceIpAddress, DataSource
+| order by Timestamp desc
+
+
+// ----------------------------------------------------------------------------
+// Query 21.10 [Tier 3]: Block actions and failed or skipped response requests per device
+// Classification: Hunting-Only
+// What it catches: Devices with active block or prevent events, failed or skipped Defender response requests, or events where the disruption policy was off in the last seven days.
+// MITRE ATT&CK: N/A (triage)
+// Tuning: Confirm ReportType and IsPolicyOn values in your tenant before relying on failure counts; DeviceName is the reporting device for action request events.
+// ----------------------------------------------------------------------------
+DisruptionAndResponseEvents
+| where Timestamp >= ago(7d)
+// Stage 1: keep events that show an active block, a failed or skipped action request, or an off policy device.
+| where ReportType in~ ("Blocked", "Prevented", "ActionRequestFailed", "ActionRequestSkipped") or IsPolicyOn == false
+// Stage 2: group by device so repeated failures and off policy hosts stand out.
+| summarize Events = count(), FailedOrSkipped = countif(ReportType in~ ("ActionRequestFailed", "ActionRequestSkipped")), OffPolicy = countif(IsPolicyOn == false), FirstSeen = min(Timestamp), LastSeen = max(Timestamp), SampleAction = take_any(ActionType), SamplePolicy = take_any(PolicyName), SampleFailureReason = take_any(FailureReason) by DeviceId, DeviceName, TargetDeviceName
+| project Timestamp = LastSeen, DeviceId, DeviceName, TargetDeviceName, Events, FailedOrSkipped, OffPolicy, FirstSeen, LastSeen, SampleAction, SamplePolicy, SampleFailureReason
+| order by FailedOrSkipped desc, Events desc

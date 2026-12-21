@@ -1,0 +1,247 @@
+// ============================================================================
+// Microsoft Defender XDR IR KQL Runbook
+// File: 22_baseline_compliance_and_posture_ir.kql
+// Domain: Baseline compliance assessment, benchmark profiles, and posture
+// Purpose: Assess device baseline compliance against security benchmarks, identify failing controls and remediation gaps, and review benchmark profiles and exemptions during incident response.
+// Coverage: Non-compliant applicable controls, devices with multiple failed controls, configuration-level failure counts, OS platform compliance breakdown, KB remediation context and missing KB coverage, profile benchmark and review metadata, and exempt or inapplicable controls.
+// Tables: DeviceBaselineComplianceAssessment, DeviceBaselineComplianceAssessmentKB, DeviceBaselineComplianceProfiles, DeviceInfo
+// Design rules:
+//   - Defender XDR Advanced Hunting tables only (schema/xdr_tables.json).
+//   - Every query filters Timestamp first with ago() or datetime().
+//   - Baseline assessment and KB tables are snapshots with no Timestamp column, so each query anchors on DeviceInfo and joins the snapshot inline.
+//   - One standalone query per block; two blank lines between queries.
+//   - Complex queries carry inline comments explaining stages and thresholds.
+//   - No containment actions or automatic response logic.
+// Classification summary: 0 CustomDetection-Ready, 8 Hunting-Only.
+// Tier summary: T1=0, T2=5, T3=3, T4=0.
+// Sections:
+//   1. Baseline noncompliance and risk review
+//   2. Configuration knowledge base and remediation context
+//   3. Profiles, benchmarks, and exemptions
+// ============================================================================
+
+
+// ============================================================================
+// SECTION 1: Baseline noncompliance and risk review
+// Covers: 22.1, 22.2, 22.3, 22.4
+// Focus: Enumerate failing controls per device, rank devices and configurations by failures, and compare compliance across operating system platforms.
+// ============================================================================
+
+
+// ----------------------------------------------------------------------------
+// Query 22.1 [Tier 2]: Non-compliant applicable controls per device with control names
+// Classification: Hunting-Only
+// What it catches: Applicable baseline controls assessed non-compliant on each active device, labelled with control name, category, and benchmark.
+// MITRE ATT&CK: N/A (triage)
+// Tuning: Review IsExempt rows first. The 1-day DeviceInfo anchor depends on daily heartbeat; extend the anchor when devices check in less often.
+// ----------------------------------------------------------------------------
+DeviceInfo
+| where Timestamp >= ago(1d)
+// Collapse DeviceInfo session rows to one row per device before joining the snapshot assessment.
+| summarize Timestamp = max(Timestamp), DeviceName = any(DeviceName), OSPlatform = any(OSPlatform), OSVersion = any(OSVersion) by DeviceId
+// Join only controls that are applicable and assessed as non-compliant.
+| join kind=inner (
+    DeviceBaselineComplianceAssessment
+    | where IsApplicable == true
+    | where IsCompliant == false
+    | project DeviceId, ConfigurationId, ProfileId, CurrentValue, RecommendedValue, IsExempt
+  ) on DeviceId
+// KB join adds the control name, category, and benchmark label for triage.
+| join kind=leftouter (
+    DeviceBaselineComplianceAssessmentKB
+    | project ConfigurationId, ConfigurationName, ConfigurationCategory, ConfigurationBenchmark
+  ) on ConfigurationId
+| project Timestamp, DeviceId, DeviceName, OSPlatform, OSVersion, ConfigurationId, ConfigurationName, ConfigurationCategory, ConfigurationBenchmark, ProfileId, CurrentValue, RecommendedValue, IsExempt
+| order by Timestamp desc
+
+
+// ----------------------------------------------------------------------------
+// Query 22.2 [Tier 2]: Devices with multiple failed baseline controls
+// Classification: Hunting-Only
+// What it catches: Devices with five or more distinct applicable controls assessed non-compliant.
+// MITRE ATT&CK: N/A (triage)
+// Tuning: Start at five failed controls and raise the threshold for large benchmark profiles. Confirm a recent DeviceInfo heartbeat before treating a missing device as compliant.
+// ----------------------------------------------------------------------------
+DeviceInfo
+| where Timestamp >= ago(1d)
+// One DeviceInfo row per device, keeping its Timestamp as the time anchor for the snapshot join.
+| summarize Timestamp = max(Timestamp), DeviceName = any(DeviceName), OSPlatform = any(OSPlatform) by DeviceId
+// Join applicable failed controls and count distinct failing controls per device.
+| join kind=inner (
+    DeviceBaselineComplianceAssessment
+    | where IsApplicable == true
+    | where IsCompliant == false
+    | project DeviceId, ConfigurationId, ProfileId
+  ) on DeviceId
+| summarize FailedControls = dcount(ConfigurationId), FailedControlIds = make_set(ConfigurationId, 20), ProfileIds = make_set(ProfileId, 5), Timestamp = max(Timestamp), DeviceName = any(DeviceName), OSPlatform = any(OSPlatform) by DeviceId
+| where FailedControls >= 5
+| order by FailedControls desc
+
+
+// ----------------------------------------------------------------------------
+// Query 22.3 [Tier 2]: Configuration-level failure counts with remediation context
+// Classification: Hunting-Only
+// What it catches: Baseline controls ranked by the number of devices failing them, with category, benchmark, and remediation options from the KB.
+// MITRE ATT&CK: N/A (triage)
+// Tuning: Use DevicesFailed to rank controls for a remediation sprint. FailureRows counts one row per device and control.
+// ----------------------------------------------------------------------------
+DeviceInfo
+| where Timestamp >= ago(1d)
+// Deduplicate DeviceInfo session rows so each device counts once per failed control.
+| summarize Timestamp = max(Timestamp) by DeviceId
+// Join applicable failed controls, then count affected devices per configuration.
+| join kind=inner (
+    DeviceBaselineComplianceAssessment
+    | where IsApplicable == true
+    | where IsCompliant == false
+    | project DeviceId, ConfigurationId, ProfileId
+  ) on DeviceId
+// KB lookup supplies the control name, category, benchmark, and remediation context.
+| join kind=leftouter (
+    DeviceBaselineComplianceAssessmentKB
+    | project ConfigurationId, ConfigurationName, ConfigurationCategory, ConfigurationBenchmark, ConfigurationBenchmarkVersion, RemediationOptions
+  ) on ConfigurationId
+| summarize DevicesFailed = dcount(DeviceId), FailureRows = count(), Profiles = make_set(ProfileId, 5), Timestamp = max(Timestamp), Remediation = any(RemediationOptions) by ConfigurationId, ConfigurationName, ConfigurationCategory, ConfigurationBenchmark, ConfigurationBenchmarkVersion
+| order by DevicesFailed desc
+
+
+// ----------------------------------------------------------------------------
+// Query 22.4 [Tier 2]: Baseline compliance breakdown by OS platform and version
+// Classification: Hunting-Only
+// What it catches: Applicable controls assessed, compliant, non-compliant, and exempt per OS platform and version.
+// MITRE ATT&CK: N/A (triage)
+// Tuning: OSVersion splits within OSPlatform can grow noisy after feature updates; group at platform level for leadership reporting.
+// ----------------------------------------------------------------------------
+DeviceInfo
+| where Timestamp >= ago(1d)
+// One DeviceInfo row per device fixes the OS platform and version label for the snapshot join.
+| summarize Timestamp = max(Timestamp), OSPlatform = any(OSPlatform), OSVersion = any(OSVersion) by DeviceId
+// Join applicable controls only; compliance and exemption flags are counted per platform and version.
+| join kind=inner (
+    DeviceBaselineComplianceAssessment
+    | where IsApplicable == true
+    | project DeviceId, ConfigurationId, IsCompliant, IsExempt
+  ) on DeviceId
+| summarize DevicesAssessed = dcount(DeviceId), ControlsAssessed = count(), CompliantControls = countif(IsCompliant == true), NonCompliantControls = countif(IsCompliant == false), ExemptControls = countif(IsExempt == true), Timestamp = max(Timestamp) by OSPlatform, OSVersion
+| extend NonCompliancePercent = round(100.0 * NonCompliantControls / ControlsAssessed, 1)
+| order by NonCompliantControls desc
+
+
+// ============================================================================
+// SECTION 2: Configuration knowledge base and remediation context
+// Covers: 22.5, 22.6
+// Focus: Attach benchmark knowledge base detail and remediation options to failing controls, and surface failing controls that have no KB entry.
+// ============================================================================
+
+
+// ----------------------------------------------------------------------------
+// Query 22.5 [Tier 3]: Remediation queue for failed controls with full KB context
+// Classification: Hunting-Only
+// What it catches: Failed applicable controls joined to the KB for rationale, CCE reference, benchmark version, and remediation options, with sample affected devices.
+// MITRE ATT&CK: N/A (triage)
+// Tuning: Remediation text is tenant benchmark text. Confirm the recommended value applies to the installed OS build before any change.
+// ----------------------------------------------------------------------------
+DeviceInfo
+| where Timestamp >= ago(1d)
+// Collapse DeviceInfo session rows to one per device before joining the assessment snapshot.
+| summarize Timestamp = max(Timestamp), DeviceName = any(DeviceName), OSPlatform = any(OSPlatform) by DeviceId
+// Join failed applicable controls and keep current and recommended values for the remediation queue.
+| join kind=inner (
+    DeviceBaselineComplianceAssessment
+    | where IsApplicable == true
+    | where IsCompliant == false
+    | project DeviceId, ConfigurationId, ProfileId, CurrentValue, RecommendedValue, IsExempt
+  ) on DeviceId
+// KB join adds rationale, CCE reference, benchmark version, and remediation options.
+| join kind=inner (
+    DeviceBaselineComplianceAssessmentKB
+    | project ConfigurationId, ConfigurationName, ConfigurationCategory, ConfigurationBenchmark, ConfigurationBenchmarkVersion, CCEReference, RemediationOptions, ConfigurationRationale
+  ) on ConfigurationId
+| summarize DevicesFailed = dcount(DeviceId), SampleDevices = make_set(DeviceName, 5), Profiles = make_set(ProfileId, 5), Timestamp = max(Timestamp), Category = any(ConfigurationCategory), Benchmark = any(ConfigurationBenchmark), BenchmarkVersion = any(ConfigurationBenchmarkVersion), CCEReference = any(CCEReference), Remediation = any(RemediationOptions), Rationale = any(ConfigurationRationale) by ConfigurationId, ConfigurationName
+| order by DevicesFailed desc
+
+
+// ----------------------------------------------------------------------------
+// Query 22.6 [Tier 3]: Failing controls missing from the assessment knowledge base
+// Classification: Hunting-Only
+// What it catches: Applicable controls assessed non-compliant whose ConfigurationId has no matching row in the baseline KB, leaving no remediation context.
+// MITRE ATT&CK: N/A (triage)
+// Tuning: Controls without KB rows cannot be triaged for remediation; confirm ConfigurationId casing and KB feed freshness with the platform team.
+// ----------------------------------------------------------------------------
+DeviceInfo
+| where Timestamp >= ago(1d)
+// One DeviceInfo row per device so device counts stay accurate after the assessment join.
+| summarize Timestamp = max(Timestamp), DeviceName = any(DeviceName), OSPlatform = any(OSPlatform) by DeviceId
+// Join failed applicable controls, then left join the KB to find controls with no knowledge base entry.
+| join kind=inner (
+    DeviceBaselineComplianceAssessment
+    | where IsApplicable == true
+    | where IsCompliant == false
+    | project DeviceId, ConfigurationId, ProfileId, CurrentValue, RecommendedValue
+  ) on DeviceId
+| join kind=leftouter (
+    DeviceBaselineComplianceAssessmentKB
+    | project ConfigurationId, ConfigurationName, ConfigurationCategory, ConfigurationBenchmark
+  ) on ConfigurationId
+| where isempty(ConfigurationName)
+| summarize DevicesFailed = dcount(DeviceId), SampleDevices = make_set(DeviceName, 5), Profiles = make_set(ProfileId, 5), Timestamp = max(Timestamp), Category = any(ConfigurationCategory), Benchmark = any(ConfigurationBenchmark) by ConfigurationId
+| order by DevicesFailed desc
+
+
+// ============================================================================
+// SECTION 3: Profiles, benchmarks, and exemptions
+// Covers: 22.7, 22.8
+// Focus: Roll up compliance by benchmark profile with review metadata, and enumerate exempt or inapplicable controls for control owner review.
+// ============================================================================
+
+
+// ----------------------------------------------------------------------------
+// Query 22.7 [Tier 3]: Compliance by benchmark profile with review metadata
+// Classification: Hunting-Only
+// What it catches: Applicable assessments rolled up by benchmark profile with profile name, benchmark, level, status, and last update metadata.
+// MITRE ATT&CK: N/A (triage)
+// Tuning: A LastUpdatedOn older than 90 days flags a stale profile. Status false means the profile is inactive while old assessments can remain.
+// ----------------------------------------------------------------------------
+DeviceInfo
+| where Timestamp >= ago(1d)
+// Collapse DeviceInfo rows to one per device and keep its Timestamp as the time anchor.
+| summarize Timestamp = max(Timestamp), DeviceName = any(DeviceName), OSPlatform = any(OSPlatform) by DeviceId
+// Join applicable assessments; each row carries the ProfileId used for the profile rollup.
+| join kind=inner (
+    DeviceBaselineComplianceAssessment
+    | where IsApplicable == true
+    | project DeviceId, ConfigurationId, ProfileId, IsCompliant, IsExempt
+  ) on DeviceId
+// Profile lookup adds profile name, benchmark, profile level, status, and last review metadata.
+| join kind=leftouter (
+    DeviceBaselineComplianceProfiles
+    | project ProfileId, ProfileName, BaseBenchmark, BenchmarkVersion, BenchmarkProfileLevel, Status, LastUpdatedBy, LastUpdatedOn
+  ) on ProfileId
+| summarize DevicesAssessed = dcount(DeviceId), NonCompliantDevices = dcountif(DeviceId, IsCompliant == false), FailedControls = countif(IsCompliant == false), ExemptControls = countif(IsExempt == true), Timestamp = max(Timestamp), Status = any(Status), LastUpdatedBy = any(LastUpdatedBy), LastUpdatedOn = any(LastUpdatedOn) by ProfileId, ProfileName, BaseBenchmark, BenchmarkVersion, BenchmarkProfileLevel
+| order by FailedControls desc
+
+
+// ----------------------------------------------------------------------------
+// Query 22.8 [Tier 2]: Exempt and inapplicable baseline controls
+// Classification: Hunting-Only
+// What it catches: Assessment rows marked exempt or not applicable, with device context and control labels for exemption review.
+// MITRE ATT&CK: N/A (triage)
+// Tuning: Exemptions are often permanent; review the justification with the control owner. IsApplicable false rows are informational only.
+// ----------------------------------------------------------------------------
+DeviceInfo
+| where Timestamp >= ago(1d)
+// One DeviceInfo row per device so the exemption list does not duplicate device session rows.
+| summarize Timestamp = max(Timestamp), DeviceName = any(DeviceName), OSPlatform = any(OSPlatform), OSVersion = any(OSVersion) by DeviceId
+// Join assessment rows that are explicitly exempt or marked not applicable.
+| join kind=inner (
+    DeviceBaselineComplianceAssessment
+    | where IsExempt == true or IsApplicable == false
+    | project DeviceId, ConfigurationId, ProfileId, IsApplicable, IsExempt, IsCompliant, CurrentValue, RecommendedValue
+  ) on DeviceId
+// KB join labels the exempt or inapplicable control for review.
+| join kind=leftouter (
+    DeviceBaselineComplianceAssessmentKB
+    | project ConfigurationId, ConfigurationName, ConfigurationCategory, ConfigurationBenchmark
+  ) on ConfigurationId
+| project Timestamp, DeviceId, DeviceName, OSPlatform, OSVersion, ConfigurationId, ConfigurationName, ConfigurationCategory, ConfigurationBenchmark, ProfileId, IsApplicable, IsExempt, IsCompliant, CurrentValue, RecommendedValue
+| order by Timestamp desc

@@ -1,0 +1,213 @@
+// ============================================================================
+// Microsoft Defender XDR IR KQL Runbook
+// File: 23_cross_platform_linux_macos_ir.kql
+// Domain: Linux and macOS execution, file staging, persistence, and network activity
+// Purpose: Cross-platform Linux and macOS incident response hunts for Microsoft Defender XDR Advanced Hunting.
+// Coverage: Shells and interpreters from Unix temp and shared paths, curl/wget/nc/socat transfers, base64 decode and pipe-to-shell, chmod/chown and detachment commands, reverse shells, cron/systemd/launchctl persistence commands, script and executable drops, SSH authorized_keys and .ssh writes, cron and launch agent file writes, public and uncommon-port egress, failed remote logons, and account logon summaries.
+// Tables: DeviceProcessEvents, DeviceFileEvents, DeviceNetworkEvents, DeviceLogonEvents
+// Design rules:
+//   - Defender XDR Advanced Hunting tables only (schema/xdr_tables.json).
+//   - Every query filters Timestamp first with ago() or datetime().
+//   - One standalone query per block; two blank lines between queries.
+//   - Complex queries carry inline comments explaining stages and thresholds.
+//   - No containment actions or automatic response logic.
+// Classification summary: 11 CustomDetection-Ready, 1 Hunting-Only.
+// Tier summary: T1=2, T2=10, T3=0, T4=0.
+// Sections:
+//   1. Execution and interpreter abuse
+//   2. File staging, persistence, and credential artifacts
+//   3. Network activity and remote logons
+// ============================================================================
+
+
+// ============================================================================
+// SECTION 1: Execution and interpreter abuse
+// Covers: 23.1, 23.2, 23.3, 23.4, 23.5
+// Focus: Surface shells, interpreters, transfer tools, staging commands, reverse shells, and persistence command lines on Linux and macOS endpoints.
+// ============================================================================
+
+// ----------------------------------------------------------------------------
+// Query 23.1 [Tier 1]: Unix shells and interpreters launched from temporary or shared paths
+// Classification: CustomDetection-Ready
+// What it catches: Unix shells or interpreters executed from temporary, shared, or user-writable paths.
+// MITRE ATT&CK: T1059.004, T1059.006, T1204.002
+// Tuning: Exclude approved CI runners, container entrypoints, and developer runtimes launched from shared or temp paths; baseline package manager and build directories.
+// ----------------------------------------------------------------------------
+DeviceProcessEvents
+| where Timestamp >= ago(7d)
+| where FileName in ("sh", "bash", "dash", "zsh", "ksh", "fish", "python", "python3", "perl", "ruby", "php", "node", "osascript")
+| where FolderPath startswith_cs "/tmp/" or FolderPath startswith_cs "/private/tmp/" or FolderPath startswith_cs "/var/tmp/" or FolderPath startswith_cs "/dev/shm/" or FolderPath startswith_cs "/Users/Shared/" or FolderPath contains_cs "/Downloads/" or FolderPath contains_cs "/Library/Caches/" or FolderPath startswith_cs "/private/var/folders/"
+| project Timestamp, DeviceId, DeviceName, AccountName, FileName, FolderPath, ProcessCommandLine, InitiatingProcessFileName, InitiatingProcessCommandLine, ProcessUniqueId, InitiatingProcessUniqueId, ReportId
+
+
+// ----------------------------------------------------------------------------
+// Query 23.2 [Tier 2]: curl, wget, nc, or socat download and transfer commands
+// Classification: CustomDetection-Ready
+// What it catches: Download, upload, or socket-transfer command lines using common Unix transfer tools.
+// MITRE ATT&CK: T1105, T1071.001
+// Tuning: Exclude approved package managers, backup jobs, and monitoring scripts that use curl, wget, or socat; baseline known internal and vendor URLs.
+// ----------------------------------------------------------------------------
+DeviceProcessEvents
+| where Timestamp >= ago(7d)
+| where FileName in ("curl", "wget", "nc", "ncat", "netcat", "socat", "ftp", "sftp", "scp", "rsync", "tftp")
+| where ProcessCommandLine contains_cs "http://" or ProcessCommandLine contains_cs "https://" or ProcessCommandLine contains_cs "ftp://" or ProcessCommandLine contains_cs "--upload-file" or ProcessCommandLine contains_cs " -o " or ProcessCommandLine contains_cs " -O " or ProcessCommandLine contains_cs " -e " or ProcessCommandLine contains_cs "EXEC:" or ProcessCommandLine contains_cs "TCP:" or ProcessCommandLine contains_cs "UDP:"
+| project Timestamp, DeviceId, DeviceName, AccountName, FileName, ProcessCommandLine, InitiatingProcessFileName, InitiatingProcessCommandLine, SHA256, ProcessUniqueId, InitiatingProcessUniqueId, ReportId
+
+
+// ----------------------------------------------------------------------------
+// Query 23.3 [Tier 2]: Base64 decode, pipe-to-shell, permission, and detachment commands
+// Classification: CustomDetection-Ready
+// What it catches: Shell command lines that decode base64, pipe content to a shell, change permissions, or detach a process.
+// MITRE ATT&CK: T1140, T1222, T1059.004
+// Tuning: Exclude approved installers and administrative scripts that decode payloads or set permissions; verify the parent process and staged file path.
+// ----------------------------------------------------------------------------
+DeviceProcessEvents
+| where Timestamp >= ago(7d)
+| where ProcessCommandLine contains_cs "base64 -d" or ProcessCommandLine contains_cs "base64 --decode" or ProcessCommandLine contains_cs "base64 -D" or ProcessCommandLine contains_cs "chmod " or ProcessCommandLine contains_cs "chown " or ProcessCommandLine contains_cs "nohup " or ProcessCommandLine contains_cs "setsid " or ProcessCommandLine contains_cs "disown" or ProcessCommandLine matches regex @"\|\s*(\S*/)?(sh|bash|zsh)\b"
+| project Timestamp, DeviceId, DeviceName, AccountName, FileName, ProcessCommandLine, InitiatingProcessFileName, InitiatingProcessCommandLine, SHA256, ProcessUniqueId, InitiatingProcessUniqueId, ReportId
+
+
+// ----------------------------------------------------------------------------
+// Query 23.4 [Tier 2]: Reverse-shell and interactive shell command indicators
+// Classification: CustomDetection-Ready
+// What it catches: Command lines containing Unix reverse-shell primitives such as /dev/tcp, nc -e, socat EXEC, or interactive shells.
+// MITRE ATT&CK: T1059.004, T1071.001
+// Tuning: Exclude approved remote administration and lab tooling that uses interactive shells or socat; inspect the destination and parent process before escalation.
+// ----------------------------------------------------------------------------
+DeviceProcessEvents
+| where Timestamp >= ago(7d)
+| where ProcessCommandLine contains_cs "/dev/tcp/" or ProcessCommandLine contains_cs "/dev/udp/" or ProcessCommandLine contains_cs "mkfifo" or ProcessCommandLine contains_cs "nc -e" or ProcessCommandLine contains_cs "ncat -e" or (ProcessCommandLine contains_cs "socat" and (ProcessCommandLine contains_cs "EXEC:" or ProcessCommandLine contains_cs "exec:")) or ProcessCommandLine contains_cs "bash -i" or ProcessCommandLine contains_cs "sh -i"
+| project Timestamp, DeviceId, DeviceName, AccountName, FileName, ProcessCommandLine, InitiatingProcessFileName, InitiatingProcessCommandLine, SHA256, ProcessUniqueId, InitiatingProcessUniqueId, ReportId
+
+
+// ----------------------------------------------------------------------------
+// Query 23.5 [Tier 2]: Cron, systemd, and launchctl persistence commands
+// Classification: CustomDetection-Ready
+// What it catches: Crontab, systemctl, and launchctl command lines that create, load, enable, or edit persistence.
+// MITRE ATT&CK: T1053.003, T1543.001, T1543.002
+// Tuning: Exclude approved configuration management and administration automation that uses crontab, systemctl, or launchctl; baseline expected service and agent paths.
+// ----------------------------------------------------------------------------
+DeviceProcessEvents
+| where Timestamp >= ago(30d)
+| where (FileName == "crontab" and (ProcessCommandLine contains_cs " -e" or ProcessCommandLine contains_cs " -l" or ProcessCommandLine contains_cs " -r" or ProcessCommandLine contains_cs " -u"))
+    or (FileName == "systemctl" and (ProcessCommandLine contains_cs "enable" or ProcessCommandLine contains_cs "start" or ProcessCommandLine contains_cs "daemon-reload" or ProcessCommandLine contains_cs "link"))
+    or (FileName == "launchctl" and (ProcessCommandLine contains_cs "load" or ProcessCommandLine contains_cs "bootstrap" or ProcessCommandLine contains_cs "submit" or ProcessCommandLine contains_cs "enable"))
+| project Timestamp, DeviceId, DeviceName, AccountName, FileName, FolderPath, ProcessCommandLine, InitiatingProcessFileName, InitiatingProcessCommandLine, ProcessUniqueId, InitiatingProcessUniqueId, ReportId
+
+
+// ============================================================================
+// SECTION 2: File staging, persistence, and credential artifacts
+// Covers: 23.6, 23.7, 23.8
+// Focus: Identify script and executable drops in Unix temp or shared paths plus SSH key and cron or launch agent persistence writes.
+// ============================================================================
+
+// ----------------------------------------------------------------------------
+// Query 23.6 [Tier 1]: Script or executable drops in Unix temporary and shared paths
+// Classification: CustomDetection-Ready
+// What it catches: New script, executable, or library files created in Unix temporary or shared directories.
+// MITRE ATT&CK: T1105, T1204.002
+// Tuning: Exclude approved container image extraction, package caches, and developer build output in shared or temp paths; baseline expected drop locations.
+// ----------------------------------------------------------------------------
+DeviceFileEvents
+| where Timestamp >= ago(7d)
+| where ActionType == "FileCreated"
+| where FileName matches regex @"\.(sh|bash|zsh|py|pl|rb|php|js|elf|bin|out|run|dylib|so|dmg|pkg|command|scpt)$"
+| where FolderPath startswith_cs "/tmp/" or FolderPath startswith_cs "/private/tmp/" or FolderPath startswith_cs "/var/tmp/" or FolderPath startswith_cs "/dev/shm/" or FolderPath startswith_cs "/Users/Shared/" or FolderPath startswith_cs "/private/var/folders/"
+| project Timestamp, DeviceId, DeviceName, ActionType, FileName, FolderPath, FileSize, SHA256, InitiatingProcessFileName, InitiatingProcessCommandLine, InitiatingProcessAccountName, InitiatingProcessUniqueId, ReportId
+
+
+// ----------------------------------------------------------------------------
+// Query 23.7 [Tier 2]: SSH authorized_keys and .ssh file writes
+// Classification: CustomDetection-Ready
+// What it catches: Creation, modification, or rename of authorized_keys or other files under .ssh directories.
+// MITRE ATT&CK: T1098.004
+// Tuning: Exclude approved configuration management and key rotation jobs; verify the account, source process, and key content.
+// ----------------------------------------------------------------------------
+DeviceFileEvents
+| where Timestamp >= ago(30d)
+| where ActionType in ("FileCreated", "FileModified", "FileRenamed")
+| where FileName == "authorized_keys" or FolderPath contains_cs "/.ssh/" or FolderPath endswith_cs "/.ssh"
+| project Timestamp, DeviceId, DeviceName, ActionType, FileName, FolderPath, FileSize, SHA256, InitiatingProcessFileName, InitiatingProcessCommandLine, InitiatingProcessAccountName, InitiatingProcessUniqueId, ReportId
+
+
+// ----------------------------------------------------------------------------
+// Query 23.8 [Tier 2]: Cron, launch agent, launch daemon, and systemd file writes
+// Classification: CustomDetection-Ready
+// What it catches: File writes to cron spool paths, launch agent or daemon directories, and systemd unit directories.
+// MITRE ATT&CK: T1053.003, T1543.001, T1543.002
+// Tuning: Exclude approved package and configuration management writes; verify the plist or cron content and creating process.
+// ----------------------------------------------------------------------------
+DeviceFileEvents
+| where Timestamp >= ago(30d)
+| where ActionType in ("FileCreated", "FileModified", "FileRenamed")
+| where FolderPath contains_cs "/etc/cron" or FolderPath contains_cs "/var/spool/cron/" or FolderPath contains_cs "/Library/LaunchAgents/" or FolderPath contains_cs "/Library/LaunchDaemons/" or FolderPath startswith_cs "/etc/systemd/system/" or FolderPath contains_cs "/.config/systemd/user/"
+| project Timestamp, DeviceId, DeviceName, ActionType, FileName, FolderPath, FileSize, SHA256, InitiatingProcessFileName, InitiatingProcessCommandLine, InitiatingProcessAccountName, InitiatingProcessUniqueId, ReportId
+
+
+// ============================================================================
+// SECTION 3: Network activity and remote logons
+// Covers: 23.9, 23.10, 23.11, 23.12
+// Focus: Review public and uncommon-port egress from Unix processes, failed remote logons, and account-level failure or source breadth summaries.
+// ============================================================================
+
+// ----------------------------------------------------------------------------
+// Query 23.9 [Tier 2]: Public outbound connections from Unix shells and transfer tools
+// Classification: CustomDetection-Ready
+// What it catches: Successful public outbound connections initiated by Unix shells, interpreters, or transfer tools.
+// MITRE ATT&CK: T1071.001, T1059.004, T1105
+// Tuning: Exclude approved package manager, backup, and monitoring traffic that uses these binaries; baseline expected external endpoints.
+// ----------------------------------------------------------------------------
+DeviceNetworkEvents
+| where Timestamp >= ago(7d)
+| where ActionType == "ConnectionSuccess"
+| where RemoteIPType == "Public"
+| where InitiatingProcessFileName in ("sh", "bash", "dash", "zsh", "python", "python3", "perl", "ruby", "php", "node", "curl", "wget", "nc", "ncat", "netcat", "socat", "ssh", "scp", "rsync", "osascript")
+| project Timestamp, DeviceId, DeviceName, ActionType, RemoteIP, RemotePort, RemoteUrl, LocalIP, LocalPort, Protocol, InitiatingProcessFileName, InitiatingProcessCommandLine, InitiatingProcessAccountName, InitiatingProcessUniqueId, ReportId
+
+
+// ----------------------------------------------------------------------------
+// Query 23.10 [Tier 2]: Uncommon remote ports contacted by Unix shells or transfer tools
+// Classification: CustomDetection-Ready
+// What it catches: Successful public connections from Unix shells or transfer tools to ports outside a common allowlist.
+// MITRE ATT&CK: T1571, T1071.001
+// Tuning: Adjust the port allowlist for approved Unix services and proxies; verify uncommon destinations from shells or transfer tools.
+// ----------------------------------------------------------------------------
+DeviceNetworkEvents
+| where Timestamp >= ago(7d)
+| where ActionType == "ConnectionSuccess"
+| where RemoteIPType == "Public"
+| where isnotempty(RemoteIP)
+| where InitiatingProcessFileName in ("sh", "bash", "dash", "zsh", "python", "python3", "perl", "ruby", "php", "node", "curl", "wget", "nc", "ncat", "netcat", "socat", "ssh", "scp", "rsync")
+| where RemotePort !in (22, 53, 80, 123, 443, 853, 3389, 8080, 8443)
+| project Timestamp, DeviceId, DeviceName, ActionType, RemoteIP, RemotePort, RemoteUrl, LocalIP, LocalPort, Protocol, InitiatingProcessFileName, InitiatingProcessCommandLine, InitiatingProcessAccountName, InitiatingProcessUniqueId, ReportId
+
+
+// ----------------------------------------------------------------------------
+// Query 23.11 [Tier 2]: Failed remote and interactive logons
+// Classification: CustomDetection-Ready
+// What it catches: Failed interactive, network, and remote logon attempts with account and failure details.
+// MITRE ATT&CK: T1110.001, T1078
+// Tuning: Exclude approved jump hosts and vulnerability scanners; baseline expected failed SSH attempts from internal administration ranges.
+// ----------------------------------------------------------------------------
+DeviceLogonEvents
+| where Timestamp >= ago(7d)
+| where ActionType == "LogonFailed"
+| where LogonType in~ ("RemoteInteractive", "Network", "Interactive")
+| where isnotempty(AccountName)
+| project Timestamp, DeviceId, DeviceName, ActionType, LogonType, AccountName, AccountDomain, FailureReason, RemoteIP, RemotePort, RemoteDeviceName, Protocol, ReportId
+
+
+// ----------------------------------------------------------------------------
+// Query 23.12 [Tier 2]: Account logon failure and source breadth summary
+// Classification: Hunting-Only
+// What it catches: Accounts with repeated logon failures or successful activity across multiple devices or source addresses.
+// MITRE ATT&CK: T1110.001, T1078
+// Tuning: Raise thresholds for shared service accounts and jump hosts; review accounts with failures or successes across multiple devices or source addresses.
+// ----------------------------------------------------------------------------
+DeviceLogonEvents
+| where Timestamp >= ago(7d)
+// Aggregate failed and successful attempts per account across devices and source addresses.
+| summarize Attempts = count(), Failures = countif(ActionType == "LogonFailed"), Successes = countif(ActionType == "LogonSuccess"), Devices = dcount(DeviceId), RemoteIPs = dcount(RemoteIP), LogonTypes = make_set(LogonType, 5), FailureReasons = make_set(FailureReason, 5), Timestamp = max(Timestamp) by AccountName, AccountDomain
+// Surface accounts with repeated failures or successes from several source IPs or devices for review.
+| where Failures >= 5 or (Successes >= 1 and (RemoteIPs >= 3 or Devices >= 3))
+| order by Failures desc

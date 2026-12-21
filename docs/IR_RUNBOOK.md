@@ -148,7 +148,7 @@ Convert only high-signal, single-table queries into Custom Detections after at l
 
 1. Run the query for 7 to 14 days.
 2. Record baseline volume and false positive drivers.
-3. Remove comments, `let StartTime`, and ordering clauses per the conversion notes.
+3. Remove comments and ordering clauses per the conversion notes; no `let` declarations are present.
 4. Add exclusions for known administrative tools and test tenants.
 5. Map severity and incident owner.
 6. Enable response actions only after the rule has a stable false positive rate.

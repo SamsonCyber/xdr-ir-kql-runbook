@@ -1,20 +1,30 @@
 // ============================================================================
+// Microsoft Defender XDR IR KQL Runbook
 // File: 09_exfiltration_and_data_access_ir.kql
 // Domain: Exfiltration, staging, and data access
-// Purpose: Exfiltration and data access incident response hunts for Microsoft
-//          Defender XDR Advanced Hunting.
+// Purpose: Hunt for archive staging, sensitive data access, cloud storage abuse, transfer tooling, and egress correlation during incident response.
+// Coverage: Archive creation, sensitive file path access and bulk modification, cloud storage volume and anonymous reads, cloud app proxy activity, mass SharePoint and Exchange access, transfer tools, large files, archive-to-network correlation, Graph API volume, sensitive-path copy commands, and personal cloud storage egress.
+// Tables: CloudAppEvents, CloudStorageAggregatedEvents, DeviceFileEvents, DeviceNetworkEvents, DeviceProcessEvents, GraphAPIAuditEvents
 // Design rules:
-//   - Defender XDR Advanced Hunting tables only, per schema/xdr_tables.json.
-//   - Every query filters on Timestamp with ago() or a StartTime variable.
-//   - One query per block, two blank lines between blocks.
-//   - No containment actions, automatic response logic, or Sentinel tables.
-//   - CustomDetection-Ready queries use one table and no join or union.
-// Classification summary:
-//   CustomDetection-Ready: 8
-//   Hunting-Only: 5
-// Tier summary: T1=3, T2=6, T3=4
+//   - Defender XDR Advanced Hunting tables only (schema/xdr_tables.json).
+//   - Every query filters Timestamp first with ago() or datetime().
+//   - One standalone query per block; two blank lines between queries.
+//   - Complex queries carry inline comments explaining stages and thresholds.
+//   - No containment actions or automatic response logic.
+// Classification summary: 8 CustomDetection-Ready, 5 Hunting-Only.
+// Tier summary: T1=3, T2=6, T3=4, T4=0.
+// Sections:
+//   1. Archive creation and file access staging
+//   2. Cloud storage and collaboration exfiltration signals
+//   3. Bulk transfer tooling, Graph access, and egress correlation
 // ============================================================================
 
+
+// ============================================================================
+// SECTION 1: Archive creation and file access staging
+// Covers: 9.1, 9.2, 9.3
+// Focus: Detect archive staging, sensitive document collection, and burst file modification that precede exfiltration.
+// ============================================================================
 
 // Query 9.1 [Tier 1]: Archive creation by command-line tools
 // Classification: CustomDetection-Ready
@@ -54,10 +64,18 @@ DeviceFileEvents
 DeviceFileEvents
 | where Timestamp >= ago(7d)
 | where ActionType in~ ("FileModified", "FileRenamed")
+// Aggregate per device and five-minute bucket to expose burst modification or rename activity.
 | summarize Files = dcount(FileName), Folders = dcount(FolderPath), Events = count(), FirstSeen = min(Timestamp), LastSeen = max(Timestamp), SampleFiles = make_set(FileName, 20) by DeviceId, DeviceName, bin(Timestamp, 5m)
+// Require broad file coverage and multiple folders to separate bulk staging from routine edits.
 | where Files >= 50 and Folders >= 3
 | order by Files desc
 
+
+// ============================================================================
+// SECTION 2: Cloud storage and collaboration exfiltration signals
+// Covers: 9.4, 9.5, 9.6, 9.7
+// Focus: Surface bulk or anonymous cloud storage activity, proxy-origin cloud sessions, and mass SharePoint, OneDrive, or Exchange access.
+// ============================================================================
 
 // Query 9.4 [Tier 2]: Cloud storage bulk operations and response volume
 // Classification: Hunting-Only
@@ -107,10 +125,18 @@ CloudAppEvents
 CloudAppEvents
 | where Timestamp >= ago(7d)
 | where ActionType in~ ("FileDownloaded", "FileAccessed", "FileSyncDownloadedFull", "FileUploaded", "MailItemsAccessed", "Send")
+// Summarize repeated download and access actions per account in ten-minute buckets.
 | summarize Events = count(), Objects = dcount(ObjectId), Applications = make_set(Application, 10), ObjectSamples = make_set(ObjectName, 10) by AccountObjectId, AccountDisplayName, bin(Timestamp, 10m)
+// Keep accounts that exceed the collaboration access threshold for analyst review.
 | where Events >= 25
 | order by Events desc
 
+
+// ============================================================================
+// SECTION 3: Bulk transfer tooling, Graph access, and egress correlation
+// Covers: 9.8, 9.9, 9.10, 9.11, 9.12, 9.13
+// Focus: Correlate transfer utilities, large-file activity, Graph API volume, sensitive-path copies, and personal cloud storage connections with archive staging.
+// ============================================================================
 
 // Query 9.8 [Tier 2]: Exfiltration tooling command lines
 // Classification: CustomDetection-Ready
@@ -146,17 +172,20 @@ DeviceFileEvents
 // MITRE ATT&CK: T1041, T1567, T1560
 // Tuning: Confirm whether the remote address is an approved backup or collaboration endpoint.
 // ----------------------------------------------------------------------------
-let StartTime = ago(7d);
-let archives = DeviceFileEvents
-    | where Timestamp >= StartTime
-    | where FileName matches regex @"(?i)\.(zip|rar|7z|tar|gz|tgz|cab|iso|img)$" or FileSize >= 52428800
-    | project DeviceId, DeviceName, FileName, FolderPath, FileSize, ArchiveTime = Timestamp, InitiatingProcessUniqueId, FileInitiator = InitiatingProcessFileName, FileReportId = ReportId;
-let net = DeviceNetworkEvents
-    | where Timestamp >= StartTime
-    | project DeviceId, NetworkTime = Timestamp, RemoteIP, RemotePort, RemoteUrl, Protocol, InitiatingProcessUniqueId, InitiatingProcessFileName, NetworkReportId = ReportId;
-archives
-| join kind=inner net on DeviceId, InitiatingProcessUniqueId
+DeviceFileEvents
+| where Timestamp >= ago(7d)
+// Identify archive-like or large file writes and retain the process identifier for correlation.
+| where FileName matches regex @"(?i)\.(zip|rar|7z|tar|gz|tgz|cab|iso|img)$" or FileSize >= 52428800
+| project DeviceId, DeviceName, FileName, FolderPath, FileSize, ArchiveTime = Timestamp, InitiatingProcessUniqueId, FileInitiator = InitiatingProcessFileName, FileReportId = ReportId
+// Inline network subquery collects outbound events with the same process identifier and connection time.
+| join kind=inner (
+    DeviceNetworkEvents
+    | where Timestamp >= ago(7d)
+    | project DeviceId, NetworkTime = Timestamp, RemoteIP, RemotePort, RemoteUrl, Protocol, InitiatingProcessUniqueId, InitiatingProcessFileName, NetworkReportId = ReportId
+) on DeviceId, InitiatingProcessUniqueId
+// Join on device and initiating process to tie the outbound connection to the staging process.
 | where NetworkTime >= ArchiveTime and NetworkTime <= ArchiveTime + 30m
+// Allow up to 30 minutes between the archive write and the outbound connection.
 | project ArchiveTime, NetworkTime, DeviceId, DeviceName, FileName, FolderPath, FileSize, FileInitiator, RemoteIP, RemotePort, RemoteUrl, Protocol, InitiatingProcessFileName, FileReportId, NetworkReportId
 | order by NetworkTime desc
 
@@ -170,7 +199,9 @@ archives
 GraphAPIAuditEvents
 | where Timestamp >= ago(7d)
 | where ResponseStatusCode == "200"
+// Summarize request count, response volume, URI breadth, and scopes per caller and source IP.
 | summarize Requests = count(), TotalResponse = sum(ResponseSize), UniqueUris = dcount(RequestUri), Scopes = make_set(Scopes, 10), FirstSeen = min(Timestamp), LastSeen = max(Timestamp) by AccountObjectId, ApplicationId, IpAddress
+// Surface high-volume callers by aggregate response size or request count.
 | where TotalResponse >= 50000000 or Requests >= 500
 | order by TotalResponse desc
 

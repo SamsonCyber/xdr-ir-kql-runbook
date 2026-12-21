@@ -1,15 +1,29 @@
 // ============================================================================
+// Microsoft Defender XDR IR KQL Runbook
 // File: 00_quick_simple_hunts.kql
-// Purpose: Graduated quick-start hunt path for Microsoft Defender XDR triage.
+// Domain: Quick-start triage and hunting
+// Purpose: Graduated quick-start hunt path from broad sweeps to multi-stage hunts.
+// Coverage: Suspicious process launches, temp file drops, encoded PowerShell, autostarts, Defender exclusions, rare ports, scheduled tasks, account changes, web shells, credential dumping, RDP, archives, download-execution chains, Office spawns, service egress, remote logon chains, ransomware preludes, rare process pairs, beaconing, and control tampering.
+// Tables: DeviceFileEvents, DeviceInfo, DeviceLogonEvents, DeviceNetworkEvents, DeviceProcessEvents, DeviceRegistryEvents, DeviceTvmSoftwareVulnerabilities
 // Design rules:
-//   - Tier 1: broad 3 to 10 line sweeps for first-pass triage.
-//   - Tier 2: focused behavioral hunts with tighter conditions and context.
-//   - Tier 3: correlated hunts across two or more tables with time windows.
-//   - Tier 4: multi-stage or prevalence-based hunts with higher analyst effort.
-// Classification: single-table queries without joins or unions are
-// CustomDetection-Ready unless they are baseline or prevalence hunts.
-// Every query filters Timestamp first. Tune thresholds in the target tenant.
-// Summary: 30 queries, 18 CustomDetection-Ready, 12 Hunting-Only.
+//   - Defender XDR Advanced Hunting tables only (schema/xdr_tables.json).
+//   - Every query filters Timestamp first with ago() or datetime().
+//   - One standalone query per block; two blank lines between queries.
+//   - Complex queries carry inline comments explaining stages and thresholds.
+//   - No containment actions or automatic response logic.
+// Classification summary: 18 CustomDetection-Ready, 12 Hunting-Only.
+// Tier summary: T1=12, T2=7, T3=5, T4=6.
+// Sections:
+//   1. Broad first-pass endpoint and script sweeps
+//   2. Focused execution, credential access, and persistence hunts
+//   3. Exposure inventory and correlated endpoint chains
+//   4. High-confidence multi-stage and prevalence hunts
+// ============================================================================
+
+// ============================================================================
+// SECTION 1: Broad first-pass endpoint and script sweeps
+// Covers: 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 0.10, 0.11, 0.12
+// Focus: Fast single-table sweeps for suspicious execution, file drops, persistence, account changes, web roots, and outbound network activity.
 // ============================================================================
 
 // ----------------------------------------------------------------------------
@@ -17,6 +31,7 @@
 // Classification: CustomDetection-Ready
 // What it catches: Office or browser processes that launch command shells or script and download utilities.
 // MITRE ATT&CK: T1204.002, T1059
+// Tuning: Exclude approved document automation and browser extensions that spawn scripts; baseline legitimate Office and browser child processes before enabling.
 // ----------------------------------------------------------------------------
 DeviceProcessEvents
 | where Timestamp >= ago(7d)
@@ -30,6 +45,7 @@ DeviceProcessEvents
 // Classification: CustomDetection-Ready
 // What it catches: New executable, script, or installer files created in temporary, roaming, or public folders.
 // MITRE ATT&CK: T1105, T1204.002
+// Tuning: Exclude approved software installers and updater paths; tune the writable-folder list for developer and build hosts.
 // ----------------------------------------------------------------------------
 DeviceFileEvents
 | where Timestamp >= ago(7d)
@@ -44,6 +60,7 @@ DeviceFileEvents
 // Classification: CustomDetection-Ready
 // What it catches: PowerShell processes started with encoding, hidden window, or bypass arguments.
 // MITRE ATT&CK: T1059.001, T1027
+// Tuning: Exclude known administrative scripts that use encoding or hidden windows; verify the parent process and signer before alerting.
 // ----------------------------------------------------------------------------
 DeviceProcessEvents
 | where Timestamp >= ago(7d)
@@ -71,6 +88,7 @@ DeviceRegistryEvents
 // Classification: CustomDetection-Ready
 // What it catches: Registry value writes under Run or RunOnce autostart keys.
 // MITRE ATT&CK: T1547.001
+// Tuning: Exclude approved software and management agents that write Run values; baseline installer activity over 30 days.
 // ----------------------------------------------------------------------------
 DeviceRegistryEvents
 | where Timestamp >= ago(30d)
@@ -84,6 +102,7 @@ DeviceRegistryEvents
 // Classification: CustomDetection-Ready
 // What it catches: Registry activity under Windows Defender exclusion paths.
 // MITRE ATT&CK: T1562.001
+// Tuning: Treat security tooling or approved administration scripts that add exclusions as expected noise only after change validation.
 // ----------------------------------------------------------------------------
 DeviceRegistryEvents
 | where Timestamp >= ago(30d)
@@ -113,6 +132,7 @@ DeviceNetworkEvents
 // Classification: CustomDetection-Ready
 // What it catches: schtasks, at, or PowerShell Register-ScheduledTask execution.
 // MITRE ATT&CK: T1053.005
+// Tuning: Exclude approved inventory, patch, and backup task registration; compare task paths against deployment baselines.
 // ----------------------------------------------------------------------------
 DeviceProcessEvents
 | where Timestamp >= ago(30d)
@@ -127,6 +147,7 @@ DeviceProcessEvents
 // Classification: CustomDetection-Ready
 // What it catches: Local user creation or addition to the local administrators group.
 // MITRE ATT&CK: T1136.001, T1098
+// Tuning: Exclude approved local account provisioning and support scripts; verify the initiating parent and change ticket.
 // ----------------------------------------------------------------------------
 DeviceProcessEvents
 | where Timestamp >= ago(7d)
@@ -141,6 +162,7 @@ DeviceProcessEvents
 // Classification: CustomDetection-Ready
 // What it catches: Script or web shell file creation under common web server directories.
 // MITRE ATT&CK: T1505.003
+// Tuning: Exclude approved web deployment and patch tools; confirm the creating process and whether the file content matches web shell behavior.
 // ----------------------------------------------------------------------------
 DeviceFileEvents
 | where Timestamp >= ago(7d)
@@ -155,6 +177,7 @@ DeviceFileEvents
 // Classification: CustomDetection-Ready
 // What it catches: Processes whose image path sits in user-writable or temporary folders.
 // MITRE ATT&CK: T1204.002, T1059
+// Tuning: Exclude signed updater and installer binaries that run from Downloads; tune the path list for approved portable apps.
 // ----------------------------------------------------------------------------
 DeviceProcessEvents
 | where Timestamp >= ago(7d)
@@ -167,6 +190,7 @@ DeviceProcessEvents
 // Classification: CustomDetection-Ready
 // What it catches: Public network connections initiated by scripting hosts or system binaries.
 // MITRE ATT&CK: T1071.001, T1059
+// Tuning: Exclude approved scripts and admin tools that call external APIs; baseline common script-host destinations before alerting.
 // ----------------------------------------------------------------------------
 DeviceNetworkEvents
 | where Timestamp >= ago(7d)
@@ -176,11 +200,18 @@ DeviceNetworkEvents
 | project Timestamp, DeviceId, DeviceName, RemoteIP, RemotePort, RemoteUrl, InitiatingProcessFileName, InitiatingProcessCommandLine, InitiatingProcessAccountName, ReportId
 
 
+// ============================================================================
+// SECTION 2: Focused execution, credential access, and persistence hunts
+// Covers: 0.13, 0.14, 0.15, 0.16, 0.17, 0.18
+// Focus: Tighter behavioral checks for encoded PowerShell, LOLBin abuse, credential dumps, autostarts, RDP logons, and large archives.
+// ============================================================================
+
 // ----------------------------------------------------------------------------
 // Query 0.13 [Tier 2]: Encoded PowerShell with download cradle indicators
 // Classification: CustomDetection-Ready
 // What it catches: PowerShell encoded commands that also reference download or web client patterns.
 // MITRE ATT&CK: T1059.001, T1105, T1027
+// Tuning: Expect administrative and monitoring scripts that combine encoding with web requests; verify the destination and parent process.
 // ----------------------------------------------------------------------------
 DeviceProcessEvents
 | where Timestamp >= ago(7d)
@@ -195,6 +226,7 @@ DeviceProcessEvents
 // Classification: CustomDetection-Ready
 // What it catches: LOLBin execution using remote URLs, scriptlets, shell execution, or decode switches.
 // MITRE ATT&CK: T1218, T1140, T1105
+// Tuning: Exclude approved packaging, certificate, and admin scripts using these binaries; confirm remote URL or scriptlet context before escalation.
 // ----------------------------------------------------------------------------
 DeviceProcessEvents
 | where Timestamp >= ago(7d)
@@ -208,6 +240,7 @@ DeviceProcessEvents
 // Classification: CustomDetection-Ready
 // What it catches: LSASS dump patterns, SAM or SYSTEM hive saves, and ntdsutil or esentutl activity.
 // MITRE ATT&CK: T1003.001, T1003.002, T1003.003
+// Tuning: Exclude authorized crash dump collection and backup agents; verify signer and target path before treating a dump as credential theft.
 // ----------------------------------------------------------------------------
 DeviceProcessEvents
 | where Timestamp >= ago(7d)
@@ -223,6 +256,7 @@ DeviceProcessEvents
 // Classification: CustomDetection-Ready
 // What it catches: Run, RunOnce, and Winlogon registry value writes with process context.
 // MITRE ATT&CK: T1547.001, T1547.004
+// Tuning: Exclude approved software and management agents that write Winlogon or Run values; baseline legitimate autostart changes over 30 days.
 // ----------------------------------------------------------------------------
 DeviceRegistryEvents
 | where Timestamp >= ago(30d)
@@ -236,6 +270,7 @@ DeviceRegistryEvents
 // Classification: CustomDetection-Ready
 // What it catches: Successful RemoteInteractive logons with source IP and administrator context.
 // MITRE ATT&CK: T1021.001
+// Tuning: Exclude approved jump hosts and helpdesk ranges if they dominate results; review new source IP and administrator context.
 // ----------------------------------------------------------------------------
 DeviceLogonEvents
 | where Timestamp >= ago(7d)
@@ -260,6 +295,12 @@ DeviceFileEvents
 | project Timestamp, DeviceId, DeviceName, AccountName = InitiatingProcessAccountName, FileName, FolderPath, FileSize, SHA256, InitiatingProcessFileName, InitiatingProcessCommandLine, InitiatingProcessUniqueId, ReportId
 
 
+// ============================================================================
+// SECTION 3: Exposure inventory and correlated endpoint chains
+// Covers: 0.19, 0.20, 0.21, 0.22, 0.23, 0.24
+// Focus: Vulnerability exposure inventory plus cross-table chains for download-execution, Office network spawns, credential staging, service egress, and remote logon process activity.
+// ============================================================================
+
 // ----------------------------------------------------------------------------
 // Query 0.19 [Tier 2]: Internet-facing hosts with critical or high vulnerabilities
 // Classification: Hunting-Only
@@ -267,276 +308,289 @@ DeviceFileEvents
 // MITRE ATT&CK: T1203, T1190
 // Tuning: DeviceTvmSoftwareVulnerabilities is a current snapshot and has no Timestamp column; the DeviceInfo join supplies the time bound.
 // ----------------------------------------------------------------------------
-let latest_device = DeviceInfo
-    | where Timestamp >= ago(7d)
-    | summarize arg_max(Timestamp, *) by DeviceId
-    | project DeviceId, DeviceName, OSPlatform, OSVersion, IsInternetFacing, ExposureLevel;
-let critical_vulns = DeviceTvmSoftwareVulnerabilities
+DeviceInfo
+| where Timestamp >= ago(7d)
+// Keep the latest DeviceInfo row per device so the vulnerability snapshot has a current device context and time bound.
+| summarize arg_max(Timestamp, *) by DeviceId
+| project DeviceId, DeviceName, OSPlatform, OSVersion, IsInternetFacing, ExposureLevel
+// Inline Critical or High vulnerability subquery; the DeviceInfo time filter anchors this snapshot table.
+| join kind=inner (
+    DeviceTvmSoftwareVulnerabilities
     | where VulnerabilitySeverityLevel in~ ("Critical", "High")
-    | project DeviceId, SoftwareVendor, SoftwareName, SoftwareVersion, CveId, VulnerabilitySeverityLevel;
-latest_device
-| join kind=inner critical_vulns on DeviceId
+    | project DeviceId, SoftwareVendor, SoftwareName, SoftwareVersion, CveId, VulnerabilitySeverityLevel
+) on DeviceId
+// Inner join retains devices with recent inventory and at least one Critical or High vulnerability row.
+// Summarize distinct CVE counts per device so one host is not repeated once per vulnerability row.
 | summarize CriticalCVEs = dcountif(CveId, VulnerabilitySeverityLevel =~ "Critical"), HighCVEs = dcountif(CveId, VulnerabilitySeverityLevel =~ "High"), Software = make_set(strcat(SoftwareVendor, " ", SoftwareName, " ", SoftwareVersion), 10) by DeviceId, DeviceName, OSPlatform, OSVersion, IsInternetFacing, ExposureLevel
 | order by CriticalCVEs desc, HighCVEs desc
-
-
-// ----------------------------------------------------------------------------
 // Query 0.20 [Tier 3]: Download and execute chain by file hash
 // Classification: Hunting-Only
 // What it catches: Files downloaded from a URL that are executed on the same device within one hour.
 // MITRE ATT&CK: T1105, T1204.002
+// Tuning: Exclude approved updater and install flows; raise the one-hour execution window for slow downloaders after baseline review.
 // ----------------------------------------------------------------------------
-let StartTime = ago(7d);
-let downloads = DeviceFileEvents
-    | where Timestamp >= StartTime
-    | where ActionType == "FileCreated"
-    | where isnotempty(FileOriginUrl)
-    | where FileName matches regex @"(?i)\.(exe|dll|msi|bat|cmd|ps1|vbs|js|hta|scr|zip)$"
-    | project DownloadTime = Timestamp, DeviceId, DeviceName, FileName, FolderPath, SHA256, FileOriginUrl, FileOriginIP, DownloadProcess = InitiatingProcessFileName;
-let executions = DeviceProcessEvents
-    | where Timestamp >= StartTime
+DeviceFileEvents
+| where Timestamp >= ago(7d)
+| where ActionType == "FileCreated"
+| where isnotempty(FileOriginUrl)
+// Download candidates are URL-origin file writes with executable or script extensions.
+| where FileName matches regex @"(?i)\.(exe|dll|msi|bat|cmd|ps1|vbs|js|hta|scr|zip)$"
+| project DownloadTime = Timestamp, DeviceId, DeviceName, FileName, FolderPath, SHA256, FileOriginUrl, FileOriginIP, DownloadProcess = InitiatingProcessFileName
+// Inline execution subquery uses the same window and joins on device and hash so the same file executes on the same host.
+| join kind=inner (
+    DeviceProcessEvents
+    | where Timestamp >= ago(7d)
     | where isnotempty(SHA256)
-    | project ExecTime = Timestamp, DeviceId, ExecDeviceName = DeviceName, ProcessFileName = FileName, ProcessFolderPath = FolderPath, ProcessCommandLine, SHA256, AccountName, ProcessUniqueId, InitiatingProcessUniqueId, ExecReportId = ReportId;
-downloads
-| join kind=inner executions on DeviceId, SHA256
+    | project ExecTime = Timestamp, DeviceId, ExecDeviceName = DeviceName, ProcessFileName = FileName, ProcessFolderPath = FolderPath, ProcessCommandLine, SHA256, AccountName, ProcessUniqueId, InitiatingProcessUniqueId, ExecReportId = ReportId
+) on DeviceId, SHA256
+// The one-hour window links the download to a near-term execution and drops unrelated later launches.
 | where ExecTime >= DownloadTime and ExecTime <= DownloadTime + 1h
 | project DownloadTime, ExecTime, DeviceId, DeviceName, AccountName, DownloadedFile = FileName, ProcessFileName, ProcessFolderPath, ProcessCommandLine, FileOriginUrl, FileOriginIP, SHA256, ProcessUniqueId, InitiatingProcessUniqueId, ExecReportId
 | order by ExecTime desc
-
-
-// ----------------------------------------------------------------------------
 // Query 0.21 [Tier 3]: Office child process making a network connection
 // Classification: Hunting-Only
 // What it catches: Processes spawned by Office that connect to a remote endpoint within 15 minutes.
 // MITRE ATT&CK: T1204.002, T1071
+// Tuning: Exclude Office add-ins and browser automation that legitimately launch helper processes; baseline approved Office child processes.
 // ----------------------------------------------------------------------------
-let StartTime = ago(7d);
-let office_children = DeviceProcessEvents
-    | where Timestamp >= StartTime
-    | where InitiatingProcessFileName in~ ("winword.exe", "excel.exe", "powerpnt.exe", "outlook.exe", "msaccess.exe", "mspub.exe", "visio.exe")
-    | where FileName in~ ("cmd.exe", "powershell.exe", "pwsh.exe", "wscript.exe", "cscript.exe", "mshta.exe", "rundll32.exe", "regsvr32.exe", "curl.exe", "bitsadmin.exe")
-    | project SpawnTime = Timestamp, DeviceId, DeviceName, AccountName, ChildFileName = FileName, ProcessCommandLine, ProcessUniqueId, ParentFileName = InitiatingProcessFileName, ReportId;
-let child_network = DeviceNetworkEvents
-    | where Timestamp >= StartTime
+DeviceProcessEvents
+| where Timestamp >= ago(7d)
+| where InitiatingProcessFileName in~ ("winword.exe", "excel.exe", "powerpnt.exe", "outlook.exe", "msaccess.exe", "mspub.exe", "visio.exe")
+// Child list covers command shells, script hosts, and download utilities spawned by Office.
+| where FileName in~ ("cmd.exe", "powershell.exe", "pwsh.exe", "wscript.exe", "cscript.exe", "mshta.exe", "rundll32.exe", "regsvr32.exe", "curl.exe", "bitsadmin.exe")
+| project SpawnTime = Timestamp, DeviceId, DeviceName, AccountName, ChildFileName = FileName, ProcessCommandLine, ProcessUniqueId, ParentFileName = InitiatingProcessFileName, ReportId
+// Inline network subquery aliases InitiatingProcessUniqueId to ProcessUniqueId so the join uses the Office child lineage key.
+| join kind=inner (
+    DeviceNetworkEvents
+    | where Timestamp >= ago(7d)
     | where ActionType == "ConnectionSuccess"
     | extend ProcessUniqueId = InitiatingProcessUniqueId
-    | project NetworkTime = Timestamp, DeviceId, ProcessUniqueId, RemoteIP, RemotePort, RemoteUrl, Protocol;
-office_children
-| join kind=inner child_network on DeviceId, ProcessUniqueId
+    | project NetworkTime = Timestamp, DeviceId, ProcessUniqueId, RemoteIP, RemotePort, RemoteUrl, Protocol
+) on DeviceId, ProcessUniqueId
+// Keep the network connection within 15 minutes of the Office child spawn.
 | where NetworkTime >= SpawnTime and NetworkTime <= SpawnTime + 15m
 | project SpawnTime, NetworkTime, DeviceId, DeviceName, AccountName, ParentFileName, ChildFileName, ProcessCommandLine, RemoteIP, RemotePort, RemoteUrl, Protocol, ReportId
 | order by NetworkTime desc
-
-
-// ----------------------------------------------------------------------------
 // Query 0.22 [Tier 3]: Credential access followed by archive creation
 // Classification: Hunting-Only
 // What it catches: Credential dump activity followed by archive creation on the same device within 30 minutes.
 // MITRE ATT&CK: T1003, T1560.001
+// Tuning: Exclude approved backup and archive tools; verify the credential tool signer and archive destination before escalation.
 // ----------------------------------------------------------------------------
-let StartTime = ago(7d);
-let cred_access = DeviceProcessEvents
-    | where Timestamp >= StartTime
-    | where (ProcessCommandLine contains "lsass" and ProcessCommandLine has_any ("dump", "minidump", "comsvcs", "procdump"))
-        or ProcessCommandLine contains "ntds.dit"
-        or (FileName in~ ("reg.exe") and ProcessCommandLine contains " save " and ProcessCommandLine contains "hklm")
-    | project CredTime = Timestamp, DeviceId, DeviceName, AccountName, CredTool = FileName, CredCommandLine = ProcessCommandLine, ReportId;
-let archives = DeviceFileEvents
-    | where Timestamp >= StartTime
+DeviceProcessEvents
+| where Timestamp >= ago(7d)
+// Credential side covers LSASS dump patterns, ntds.dit references, and hive saves.
+| where (ProcessCommandLine contains "lsass" and ProcessCommandLine has_any ("dump", "minidump", "comsvcs", "procdump"))
+    or ProcessCommandLine contains "ntds.dit"
+    or (FileName in~ ("reg.exe") and ProcessCommandLine contains " save " and ProcessCommandLine contains "hklm")
+| project CredTime = Timestamp, DeviceId, DeviceName, AccountName, CredTool = FileName, CredCommandLine = ProcessCommandLine, ReportId
+// Inline archive subquery keeps newly created compressed files that could hold dumped credentials.
+| join kind=inner (
+    DeviceFileEvents
+    | where Timestamp >= ago(7d)
     | where ActionType == "FileCreated"
     | where FileName matches regex @"(?i)\.(zip|7z|rar|tar|gz|tgz|cab)$"
-    | project ArchiveTime = Timestamp, DeviceId, ArchivePath = FolderPath, ArchiveFileName = FileName, ArchiveSize = FileSize, ArchiveProcess = InitiatingProcessFileName, ArchiveCommandLine = InitiatingProcessCommandLine;
-cred_access
-| join kind=inner archives on DeviceId
+    | project ArchiveTime = Timestamp, DeviceId, ArchivePath = FolderPath, ArchiveFileName = FileName, ArchiveSize = FileSize, ArchiveProcess = InitiatingProcessFileName, ArchiveCommandLine = InitiatingProcessCommandLine
+) on DeviceId
+// Join on device and require the archive within 30 minutes of credential access.
 | where ArchiveTime >= CredTime and ArchiveTime <= CredTime + 30m
 | project CredTime, ArchiveTime, DeviceId, DeviceName, AccountName, CredTool, CredCommandLine, ArchivePath, ArchiveFileName, ArchiveSize, ArchiveProcess, ArchiveCommandLine, ReportId
 | order by ArchiveTime desc
-
-
-// ----------------------------------------------------------------------------
 // Query 0.23 [Tier 3]: Service install followed by process network egress
 // Classification: Hunting-Only
 // What it catches: Newly created service registry keys followed by a matching process public connection within one hour.
 // MITRE ATT&CK: T1543.003, T1071
+// Tuning: Exclude approved service installers and updater agents that connect to vendor endpoints; baseline service names and domains.
 // ----------------------------------------------------------------------------
-let StartTime = ago(7d);
-let service_installs = DeviceRegistryEvents
-    | where Timestamp >= StartTime
-    | where ActionType == "RegistryKeyCreated"
-    | where RegistryKey matches regex @"(?i)\\Services\\[^\\]+$"
-    | extend ServiceName = extract(@"(?i)\\Services\\([^\\]+)$", 1, RegistryKey)
-    | project InstallTime = Timestamp, DeviceId, DeviceName, ServiceName, InstallProcess = InitiatingProcessFileName, InstallCommandLine = InitiatingProcessCommandLine, ReportId;
-let egress = DeviceNetworkEvents
-    | where Timestamp >= StartTime
+DeviceRegistryEvents
+| where Timestamp >= ago(7d)
+| where ActionType == "RegistryKeyCreated"
+// Service creation writes a direct child key under Services; extract the service name for process matching.
+| where RegistryKey matches regex @"(?i)\\Services\\[^\\]+$"
+| extend ServiceName = extract(@"(?i)\\Services\\([^\\]+)$", 1, RegistryKey)
+| project InstallTime = Timestamp, DeviceId, DeviceName, ServiceName, InstallProcess = InitiatingProcessFileName, InstallCommandLine = InitiatingProcessCommandLine, ReportId
+// Inline public-egress subquery limits the network side to successful public connections.
+| join kind=inner (
+    DeviceNetworkEvents
+    | where Timestamp >= ago(7d)
     | where ActionType == "ConnectionSuccess"
     | where RemoteIPType == "Public"
-    | project NetTime = Timestamp, DeviceId, NetProcess = InitiatingProcessFileName, RemoteIP, RemotePort, RemoteUrl, Protocol;
-service_installs
-| join kind=inner egress on DeviceId
+    | project NetTime = Timestamp, DeviceId, NetProcess = InitiatingProcessFileName, RemoteIP, RemotePort, RemoteUrl, Protocol
+) on DeviceId
+// Join on device first; then tie the connection process to the new service name within one hour.
 | where NetTime >= InstallTime and NetTime <= InstallTime + 1h
 | where NetProcess =~ strcat(ServiceName, ".exe") or NetProcess =~ ServiceName
 | project InstallTime, NetTime, DeviceId, DeviceName, ServiceName, InstallProcess, InstallCommandLine, NetProcess, RemoteIP, RemotePort, RemoteUrl, Protocol, ReportId
 | order by NetTime desc
-
-
-// ----------------------------------------------------------------------------
 // Query 0.24 [Tier 3]: Remote logon followed by process execution in the same session
 // Classification: Hunting-Only
 // What it catches: Successful remote or network logons followed by processes sharing the same LogonId.
 // MITRE ATT&CK: T1021, T1059
+// Tuning: Exclude approved remote administration sessions; baseline normal RDP and network logon process starts per admin account.
 // ----------------------------------------------------------------------------
-let StartTime = ago(7d);
-let remote_logons = DeviceLogonEvents
-    | where Timestamp >= StartTime
-    | where ActionType == "LogonSuccess"
-    | where LogonType in~ ("RemoteInteractive", "Network")
-    | where isnotempty(RemoteIP)
-    | project LogonTime = Timestamp, DeviceId, DeviceName, AccountName, LogonId, LogonType, RemoteIP, RemoteDeviceName, IsLocalAdmin, ReportId;
-let process_activity = DeviceProcessEvents
-    | where Timestamp >= StartTime
-    | project ProcTime = Timestamp, DeviceId, LogonId, ProcAccountName = AccountName, ProcFileName = FileName, ProcFolderPath = FolderPath, ProcessCommandLine, InitiatingProcessFileName, ProcessUniqueId, ProcReportId = ReportId;
-remote_logons
-| join kind=inner process_activity on DeviceId, LogonId
+DeviceLogonEvents
+| where Timestamp >= ago(7d)
+| where ActionType == "LogonSuccess"
+// Keep successful RemoteInteractive and Network logons with a source IP for session tracing.
+| where LogonType in~ ("RemoteInteractive", "Network")
+| where isnotempty(RemoteIP)
+| project LogonTime = Timestamp, DeviceId, DeviceName, AccountName, LogonId, LogonType, RemoteIP, RemoteDeviceName, IsLocalAdmin, ReportId
+// Inline process subquery keeps LogonId so the join stays within one logon session.
+| join kind=inner (
+    DeviceProcessEvents
+    | where Timestamp >= ago(7d)
+    | project ProcTime = Timestamp, DeviceId, LogonId, ProcAccountName = AccountName, ProcFileName = FileName, ProcFolderPath = FolderPath, ProcessCommandLine, InitiatingProcessFileName, ProcessUniqueId, ProcReportId = ReportId
+) on DeviceId, LogonId
+// The 10-minute window isolates interactive post-logon execution from unrelated later processes.
 | where ProcTime >= LogonTime and ProcTime <= LogonTime + 10m
 | project LogonTime, ProcTime, DeviceId, DeviceName, AccountName, ProcAccountName, LogonType, RemoteIP, IsLocalAdmin, ProcFileName, ProcFolderPath, ProcessCommandLine, InitiatingProcessFileName, ProcessUniqueId, ProcReportId
 | order by ProcTime desc
 
+
+// ============================================================================
+// SECTION 4: High-confidence multi-stage and prevalence hunts
+// Covers: 0.25, 0.26, 0.27, 0.28, 0.29, 0.30
+// Focus: Deep multi-stage and low-prevalence correlations for ransomware preludes, rare process pairs, temp process egress, credential reuse, beaconing, and control tampering.
+// ============================================================================
 
 // ----------------------------------------------------------------------------
 // Query 0.25 [Tier 4]: Recovery inhibition followed by mass file renaming
 // Classification: Hunting-Only
 // What it catches: Shadow copy, backup, or event log destruction followed by 100 or more file renames.
 // MITRE ATT&CK: T1490, T1486, T1070.001
+// Tuning: Exclude approved backup, patch, and migration jobs; verify destructive command context and tune the 100-rename threshold for file servers.
 // ----------------------------------------------------------------------------
-let StartTime = ago(7d);
-let destructive = DeviceProcessEvents
-    | where Timestamp >= StartTime
-    | where (FileName in~ ("vssadmin.exe") and ProcessCommandLine contains "delete" and ProcessCommandLine contains "shadows")
-        or (FileName in~ ("wmic.exe") and ProcessCommandLine contains "shadowcopy" and ProcessCommandLine contains "delete")
-        or (FileName in~ ("bcdedit.exe") and (ProcessCommandLine contains "recoveryenabled" or ProcessCommandLine contains "bootstatuspolicy"))
-        or (FileName in~ ("wbadmin.exe") and ProcessCommandLine contains "delete" and ProcessCommandLine contains "backup")
-        or (FileName in~ ("wevtutil.exe") and ProcessCommandLine contains "cl")
-    | project DestructTime = Timestamp, DeviceId, DeviceName, AccountName, DestructTool = FileName, DestructCommand = ProcessCommandLine, ReportId;
-let mass_renames = DeviceFileEvents
-    | where Timestamp >= StartTime
+DeviceProcessEvents
+| where Timestamp >= ago(7d)
+// Destructive side covers shadow copy deletion, recovery disable, backup deletion, and log clearing.
+| where (FileName in~ ("vssadmin.exe") and ProcessCommandLine contains "delete" and ProcessCommandLine contains "shadows")
+    or (FileName in~ ("wmic.exe") and ProcessCommandLine contains "shadowcopy" and ProcessCommandLine contains "delete")
+    or (FileName in~ ("bcdedit.exe") and (ProcessCommandLine contains "recoveryenabled" or ProcessCommandLine contains "bootstatuspolicy"))
+    or (FileName in~ ("wbadmin.exe") and ProcessCommandLine contains "delete" and ProcessCommandLine contains "backup")
+    or (FileName in~ ("wevtutil.exe") and ProcessCommandLine contains "cl")
+| project DestructTime = Timestamp, DeviceId, DeviceName, AccountName, DestructTool = FileName, DestructCommand = ProcessCommandLine, ReportId
+// Inline rename subquery counts renames per device before the join so the threshold is checked once per host.
+| join kind=inner (
+    DeviceFileEvents
+    | where Timestamp >= ago(7d)
     | where ActionType == "FileRenamed"
     | summarize Renames = count(), FirstRename = min(Timestamp), LastRename = max(Timestamp) by DeviceId
-    | where Renames >= 100;
-destructive
-| join kind=inner mass_renames on DeviceId
+    | where Renames >= 100
+) on DeviceId
+// Same-device join with a two-hour window links recovery sabotage to mass renaming.
 | where LastRename >= DestructTime and FirstRename <= DestructTime + 2h
 | project DestructTime, FirstRename, LastRename, Renames, DeviceId, DeviceName, AccountName, DestructTool, DestructCommand, ReportId
 | order by Renames desc
-
-
-// ----------------------------------------------------------------------------
 // Query 0.26 [Tier 4]: Rare parent and child process pairs
 // Classification: Hunting-Only
 // What it catches: Parent and child process name pairs seen on two or fewer devices and five or fewer times.
 // MITRE ATT&CK: T1059, T1204.002
 // Tuning: Raise HostCount in large or freshly onboarded tenants to avoid baseline noise.
 // ----------------------------------------------------------------------------
-let StartTime = ago(7d);
-let pair_stats = DeviceProcessEvents
-    | where Timestamp >= StartTime
-    | summarize HostCount = dcount(DeviceId), EventCount = count(), FirstSeen = min(Timestamp), LastSeen = max(Timestamp) by InitiatingProcessFileName, FileName
-    | where HostCount <= 2 and EventCount <= 5;
 DeviceProcessEvents
-| where Timestamp >= StartTime
-| join kind=inner pair_stats on InitiatingProcessFileName, FileName
+| where Timestamp >= ago(7d)
+// Inline rare-pair subquery measures fleet prevalence and event volume for the parent-child name pair.
+| join kind=inner (
+    DeviceProcessEvents
+    | where Timestamp >= ago(7d)
+    // Aggregate per parent and child pair to measure fleet prevalence and event volume.
+    | summarize HostCount = dcount(DeviceId), EventCount = count(), FirstSeen = min(Timestamp), LastSeen = max(Timestamp) by InitiatingProcessFileName, FileName
+    // Keep pairs on two or fewer devices and five or fewer events as rare candidates.
+    | where HostCount <= 2 and EventCount <= 5
+) on InitiatingProcessFileName, FileName
 | project Timestamp, DeviceId, DeviceName, AccountName, InitiatingProcessFileName, FileName, ProcessCommandLine, ProcessUniqueId, InitiatingProcessUniqueId, HostCount, EventCount, ReportId
 | order by Timestamp desc
-
-
-// ----------------------------------------------------------------------------
 // Query 0.27 [Tier 4]: Rare temp process with public connection
 // Classification: Hunting-Only
 // What it catches: Low-prevalence binaries run from temp or public paths that connect to public IPs within 15 minutes.
 // MITRE ATT&CK: T1105, T1071.001, T1204.002
+// Tuning: Exclude approved portable apps and updater binaries in temp paths; tune HostCount for large or fresh tenants.
 // ----------------------------------------------------------------------------
-let StartTime = ago(7d);
-let rare_hashes = DeviceProcessEvents
-    | where Timestamp >= StartTime
+DeviceProcessEvents
+| where Timestamp >= ago(7d)
+// Temp and public paths select user-writable execution locations for the egress correlation.
+| where FolderPath contains @"\Temp\" or FolderPath contains @"\AppData\Roaming\" or FolderPath contains @"\Users\Public\"
+| where isnotempty(SHA256)
+| project ProcTime = Timestamp, DeviceId, DeviceName, AccountName, FileName, FolderPath, ProcessCommandLine, SHA256, ProcessUniqueId, ProcReportId = ReportId
+// Inline hash prevalence subquery calculates host count first so only low-prevalence binaries survive the join.
+| join kind=inner (
+    DeviceProcessEvents
+    | where Timestamp >= ago(7d)
     | where isnotempty(SHA256)
     | summarize HostCount = dcount(DeviceId), FirstSeen = min(Timestamp) by SHA256, FileName
-    | where HostCount <= 3;
-let temp_procs = DeviceProcessEvents
-    | where Timestamp >= StartTime
-    | where FolderPath contains @"\Temp\" or FolderPath contains @"\AppData\Roaming\" or FolderPath contains @"\Users\Public\"
-    | where isnotempty(SHA256)
-    | project ProcTime = Timestamp, DeviceId, DeviceName, AccountName, FileName, FolderPath, ProcessCommandLine, SHA256, ProcessUniqueId, ProcReportId = ReportId;
-let egress = DeviceNetworkEvents
-    | where Timestamp >= StartTime
+    | where HostCount <= 3
+) on SHA256, FileName
+// Inline network subquery aliases InitiatingProcessUniqueId to ProcessUniqueId so both stages join on the same lineage key.
+| join kind=inner (
+    DeviceNetworkEvents
+    | where Timestamp >= ago(7d)
     | where ActionType == "ConnectionSuccess"
     | where RemoteIPType == "Public"
     | extend ProcessUniqueId = InitiatingProcessUniqueId
-    | project NetTime = Timestamp, DeviceId, ProcessUniqueId, RemoteIP, RemotePort, RemoteUrl, Protocol;
-temp_procs
-| join kind=inner rare_hashes on SHA256, FileName
-| join kind=inner egress on DeviceId, ProcessUniqueId
+    | project NetTime = Timestamp, DeviceId, ProcessUniqueId, RemoteIP, RemotePort, RemoteUrl, Protocol
+) on DeviceId, ProcessUniqueId
+// The 15-minute window requires the public connection shortly after the temp process start.
 | where NetTime >= ProcTime and NetTime <= ProcTime + 15m
 | project ProcTime, NetTime, DeviceId, DeviceName, AccountName, FileName, FolderPath, ProcessCommandLine, SHA256, HostCount, RemoteIP, RemotePort, RemoteUrl, Protocol, ProcReportId
 | order by NetTime desc
-
-
-// ----------------------------------------------------------------------------
 // Query 0.28 [Tier 4]: Credential dump then remote interactive logon from same account
 // Classification: Hunting-Only
 // What it catches: LSASS dump activity on one device followed within 24 hours by RemoteInteractive logon by the same account elsewhere.
 // MITRE ATT&CK: T1003.001, T1021.001
+// Tuning: Exclude authorized security testing and crash dump collection; verify the credential dump signer and the later remote logon source.
 // ----------------------------------------------------------------------------
-let StartTime = ago(7d);
-let cred = DeviceProcessEvents
-    | where Timestamp >= StartTime
-    | where ProcessCommandLine contains "lsass" and ProcessCommandLine has_any ("dump", "minidump", "comsvcs", "procdump")
-    | project CredTime = Timestamp, SourceDeviceId = DeviceId, SourceDevice = DeviceName, AccountName, CredCommandLine = ProcessCommandLine;
-let remote_logons = DeviceLogonEvents
-    | where Timestamp >= StartTime
+DeviceProcessEvents
+| where Timestamp >= ago(7d)
+// Credential side looks for LSASS dump command patterns on the source device.
+| where ProcessCommandLine contains "lsass" and ProcessCommandLine has_any ("dump", "minidump", "comsvcs", "procdump")
+| project CredTime = Timestamp, SourceDeviceId = DeviceId, SourceDevice = DeviceName, AccountName, CredCommandLine = ProcessCommandLine
+// Inline remote logon subquery focuses on successful RemoteInteractive logons for hands-on use of the stolen identity.
+| join kind=inner (
+    DeviceLogonEvents
+    | where Timestamp >= ago(7d)
     | where ActionType == "LogonSuccess"
     | where LogonType == "RemoteInteractive"
-    | project LogonTime = Timestamp, TargetDeviceId = DeviceId, TargetDevice = DeviceName, AccountName, RemoteIP, RemoteDeviceName, IsLocalAdmin, LogonId, ReportId;
-cred
-| join kind=inner remote_logons on AccountName
+    | project LogonTime = Timestamp, TargetDeviceId = DeviceId, TargetDevice = DeviceName, AccountName, RemoteIP, RemoteDeviceName, IsLocalAdmin, LogonId, ReportId
+) on AccountName
+// The 24-hour window allows credential use after theft while limiting distant unrelated logons.
 | where LogonTime >= CredTime and LogonTime <= CredTime + 24h
 | project CredTime, LogonTime, AccountName, SourceDevice, SourceDeviceId, TargetDevice, TargetDeviceId, CredCommandLine, RemoteIP, RemoteDeviceName, IsLocalAdmin, LogonId, ReportId
 | order by LogonTime desc
-
-
-// ----------------------------------------------------------------------------
 // Query 0.29 [Tier 4]: Regular outbound connection pattern to a public endpoint
 // Classification: Hunting-Only
 // What it catches: High-count public connections from one process to one endpoint spread regularly over the window.
 // MITRE ATT&CK: T1071, T1571
 // Tuning: Beacon detection is environment-sensitive; review ConnCount and RegularityRatio before alerting.
 // ----------------------------------------------------------------------------
-let StartTime = ago(7d);
 DeviceNetworkEvents
-| where Timestamp >= StartTime
+| where Timestamp >= ago(7d)
 | where ActionType == "ConnectionSuccess"
+// Only successful public connections are summarized; internal service traffic is out of scope.
 | where RemoteIPType == "Public"
+// One row per device, endpoint, and port captures connection frequency and active-minute spread.
 | summarize ConnCount = count(), MinuteBuckets = dcount(bin(Timestamp, 1m)), Days = dcount(bin(Timestamp, 1d)), FirstConn = min(Timestamp), LastConn = max(Timestamp), Processes = make_set(InitiatingProcessFileName, 5) by DeviceId, DeviceName, RemoteIP, RemotePort
 | where ConnCount >= 20
+// Span minutes normalizes active buckets so a brief burst does not look like sustained beaconing.
 | extend SpanMinutes = datetime_diff("minute", LastConn, FirstConn) + 1
 | extend RegularityRatio = round(todouble(MinuteBuckets) / todouble(SpanMinutes), 3)
 | where RegularityRatio <= 0.05
 | order by ConnCount desc
-
-
-// ----------------------------------------------------------------------------
 // Query 0.30 [Tier 4]: Repeated security control tampering on one device
 // Classification: Hunting-Only
 // What it catches: Two or more Defender, firewall, or service tampering commands on the same device.
 // MITRE ATT&CK: T1562.001, T1562.002, T1562.004
+// Tuning: Exclude approved security administration and patching scripts; confirm the target service or registry value is a defense control.
 // ----------------------------------------------------------------------------
-let StartTime = ago(7d);
-let tamper_commands = DeviceProcessEvents
-    | where Timestamp >= StartTime
-    | where (FileName in~ ("sc.exe", "net.exe", "net1.exe") and ProcessCommandLine has_any ("stop", "delete", "config") and (ProcessCommandLine contains "WinDefend" or ProcessCommandLine contains "WdNisSvc" or ProcessCommandLine contains "Sense" or ProcessCommandLine contains "mpssvc" or ProcessCommandLine contains "wscsvc"))
-        or (FileName in~ ("powershell.exe", "pwsh.exe") and (ProcessCommandLine contains "Set-MpPreference" or ProcessCommandLine contains "Add-MpPreference" or ProcessCommandLine contains "Set-NetFirewallProfile" or ProcessCommandLine contains "DisableRealtimeMonitoring" or ProcessCommandLine contains "DisableBehaviorMonitoring" or ProcessCommandLine contains "DisableIOAVProtection"))
-        or (FileName in~ ("netsh.exe") and ProcessCommandLine contains "firewall" and (ProcessCommandLine contains "off" or ProcessCommandLine contains "disable"))
-        or (FileName in~ ("reg.exe") and ProcessCommandLine contains "add" and (ProcessCommandLine contains "DisableAntiSpyware" or ProcessCommandLine contains @"\Windows Defender\Exclusions"))
-    | project TamperTime = Timestamp, DeviceId, DeviceName, AccountName, FileName, ProcessCommandLine, ReportId;
-tamper_commands
+DeviceProcessEvents
+| where Timestamp >= ago(7d)
+// Match service control, Defender preference, firewall, and registry tampering command patterns.
+| where (FileName in~ ("sc.exe", "net.exe", "net1.exe") and ProcessCommandLine has_any ("stop", "delete", "config") and (ProcessCommandLine contains "WinDefend" or ProcessCommandLine contains "WdNisSvc" or ProcessCommandLine contains "Sense" or ProcessCommandLine contains "mpssvc" or ProcessCommandLine contains "wscsvc"))
+    or (FileName in~ ("powershell.exe", "pwsh.exe") and (ProcessCommandLine contains "Set-MpPreference" or ProcessCommandLine contains "Add-MpPreference" or ProcessCommandLine contains "Set-NetFirewallProfile" or ProcessCommandLine contains "DisableRealtimeMonitoring" or ProcessCommandLine contains "DisableBehaviorMonitoring" or ProcessCommandLine contains "DisableIOAVProtection"))
+    or (FileName in~ ("netsh.exe") and ProcessCommandLine contains "firewall" and (ProcessCommandLine contains "off" or ProcessCommandLine contains "disable"))
+    or (FileName in~ ("reg.exe") and ProcessCommandLine contains "add" and (ProcessCommandLine contains "DisableAntiSpyware" or ProcessCommandLine contains @"\Windows Defender\Exclusions"))
+| project TamperTime = Timestamp, DeviceId, DeviceName, AccountName, FileName, ProcessCommandLine, ReportId
+// Require at least two tamper events on one device so a single administrative command does not alert.
 | summarize TamperEvents = count(), FirstTamper = min(TamperTime), LastTamper = max(TamperTime), Tools = make_set(FileName, 5), SampleCommands = make_set(ProcessCommandLine, 3) by DeviceId, DeviceName, AccountName
+// The two-event threshold is evaluated after grouping by device and account.
 | where TamperEvents >= 2
 | order by TamperEvents desc

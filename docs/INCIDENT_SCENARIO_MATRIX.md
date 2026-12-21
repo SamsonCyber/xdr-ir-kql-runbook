@@ -11,7 +11,7 @@ Scope rules:
 
 ## Current file availability
 
-All domain files named in this matrix are present, and every Query ID cited here was read from the current files. If a domain file changes during concurrent work, re-check the query ID before relying on this matrix.
+All domain files named in this matrix are present, and every Query ID cited here was read from the current files. The full library now has 26 files and 421 queries and references all 66 schema tables. For the complete phase-by-phase scenario inventory, including telemetry gaps and status, use `docs/IR_SCENARIO_MASTER_LIST.md`. If a domain file changes during concurrent work, re-check the query ID before relying on this matrix.
 
 ---
 
@@ -356,3 +356,125 @@ CVE counts per device, public exploit status, internet-facing status, exposure l
 **Containment checkpoint**
 
 Prioritize internet-facing hosts with critical vulnerabilities and non-compliant security controls. Patch or isolate those hosts, verify controls after the change, and rerun Query 13.3 and Query 8.25 to confirm the fleet state.
+
+---
+
+## 13. Suspicious Teams call, message, or collaboration activity
+
+**Ordered query path**
+
+1. `21_collaboration_and_response_events_ir.kql` Query 21.1, Query 21.2, Query 21.3, Query 21.4: external or consumer call participants, failed calls, join links from unauthenticated initiators, and non-Entra call activity.
+2. `21_collaboration_and_response_events_ir.kql` Query 21.5, Query 21.6, Query 21.7, Query 21.8: sensitive-message keyword sweep, consumer-domain senders, high-volume senders, and repeated credential or payment terms in threads.
+3. `20_identity_events_and_entra_ir.kql` Query 20.4, Query 20.12: enabled users without MFA and high-criticality or external/linked accounts in the same window.
+4. `10_email_and_collaboration_ir.kql` Query 10.12, Query 10.13, Query 10.17: Teams threat URLs, message context, and post-delivery actions.
+5. `17_triage_timeline_and_incident_scope_ir.kql` Query 17.8: email delivery, post-delivery, and click timeline when the collaboration event crosses into email.
+6. `21_collaboration_and_response_events_ir.kql` Query 21.9, Query 21.10: recent Defender response and policy events and failed or skipped response requests for that device.
+
+**Expected evidence**
+
+Call identity and tenant type, join URL origin, message snippet terms, sender domain, thread concentration, affected account posture, Teams message remediation, and response-action history.
+
+**Pivot keys**
+
+`CallId`, `ActivityInitiatorUpn`, `ActivityRecipientUpn`, `CallJoinUrl`, `ThreadId`, `TeamsMessageId`, `MessageSnippet`, `SenderEmailAddress`, `NetworkMessageId`, `AccountUpn`, `DeviceId`, `AlertId`.
+
+**Containment checkpoint**
+
+Collect message and call metadata before deleting items. Confirm endpoint execution or credential exposure before isolating a device; preserve thread and message IDs for the case record.
+
+---
+
+## 14. Network adapter, DNS, or certificate trust anomaly
+
+**Ordered query path**
+
+1. `19_network_infrastructure_and_certificate_ir.kql` Query 19.1, Query 19.2, Query 19.3: latest adapter inventory, multiple or tunnel adapters, and active VPN or tunnel adapters.
+2. `19_network_infrastructure_and_certificate_ir.kql` Query 19.4, Query 19.5: unusual DNS resolver or gateway settings and DHCP-assigned or non-onboarded devices.
+3. `19_network_infrastructure_and_certificate_ir.kql` Query 19.6, Query 19.7, Query 19.8, Query 19.9, Query 19.10: unsigned files, untrusted or non-Microsoft signers, expired certificates, rare issuer or signer combinations, and incomplete certificate metadata.
+4. `06_command_and_control_network_ir.kql` Query 6.1, Query 6.3, Query 6.12: rare remote destinations, low-prevalence destination per process, and download or callback command lines.
+5. `17_triage_timeline_and_incident_scope_ir.kql` Query 17.4: network activity timeline for the device or remote IP.
+
+**Expected evidence**
+
+Adapter name and type, tunnel and DHCP state, DNS and gateway values, certificate signer and issuer, trust and expiry status, associated process or file hash, and egress destination.
+
+**Pivot keys**
+
+`DeviceId`, `DeviceName`, `NetworkAdapterName`, `TunnelType`, `DnsAddresses`, `DefaultGateways`, `IPAddresses`, `SHA1`, `Signer`, `Issuer`, `CertificateExpirationTime`, `RemoteIP`, `RemoteUrl`.
+
+**Containment checkpoint**
+
+Do not remove a network adapter or certificate on a lone finding. Correlate with process execution, certificate file activity, or egress before device isolation. Preserve adapter and certificate snapshots for the incident record.
+
+---
+
+## 15. Baseline compliance or TVM telemetry gap review
+
+**Ordered query path**
+
+1. `22_baseline_compliance_and_posture_ir.kql` Query 22.1, Query 22.2, Query 22.3, Query 22.4: non-compliant applicable controls, devices with multiple failures, configuration failure counts, and OS platform breakdown.
+2. `22_baseline_compliance_and_posture_ir.kql` Query 22.5, Query 22.6, Query 22.7, Query 22.8: remediation queue, missing KB configurations, benchmark profile compliance, and exempt or inapplicable controls.
+3. `24_tvm_info_gathering_ir.kql` Query 24.1, Query 24.2, Query 24.3, Query 24.4: field coverage inventory, field prevalence with KB context, sparse telemetry rows, and security-relevant field review.
+4. `08_defense_evasion_and_tampering_ir.kql` Query 8.25: non-compliant Defender, ASR, firewall, and account controls.
+5. `14_software_inventory_and_change_ir.kql` Query 14.1, Query 14.18: software inventory summary and TVM inventory freshness.
+
+**Expected evidence**
+
+Control IDs and names, benchmark profile, non-compliant device counts, remediation text, TVM AdditionalFields coverage gaps, and software inventory freshness.
+
+**Pivot keys**
+
+`DeviceId`, `DeviceName`, `OSPlatform`, `OSVersion`, `ConfigurationId`, `ProfileId`, `IsCompliant`, `IsApplicable`, `IsExempt`, `FieldName`, `SoftwareVendor`, `SoftwareName`.
+
+**Containment checkpoint**
+
+Treat baseline failures and sparse TVM rows as exposure or telemetry gaps, not proof of compromise. Confirm active exploitation or control tampering before isolating a host.
+
+---
+
+## 16. Linux or macOS host investigation
+
+**Ordered query path**
+
+1. `23_cross_platform_linux_macos_ir.kql` Query 23.1, Query 23.2, Query 23.3, Query 23.4, Query 23.5: shells and interpreters from temporary paths, download tools, base64 or pipe-to-shell patterns, reverse-shell patterns, and cron/systemd/launchctl persistence commands.
+2. `23_cross_platform_linux_macos_ir.kql` Query 23.6, Query 23.7, Query 23.8: script or executable drops, SSH authorized_keys writes, and cron or launch-agent file writes.
+3. `23_cross_platform_linux_macos_ir.kql` Query 23.9, Query 23.10: public outbound connections from Unix shells or transfer tools and uncommon remote ports.
+4. `23_cross_platform_linux_macos_ir.kql` Query 23.11, Query 23.12: failed remote and interactive logons and account failure breadth.
+5. `17_triage_timeline_and_incident_scope_ir.kql` Query 17.1, Query 17.3: device timeline and process tree expansion for the host.
+
+**Expected evidence**
+
+Shell or interpreter path, command line, staging directory, dropped script or binary, persistence location, network destination and port, logon failures, and Unix account context.
+
+**Pivot keys**
+
+`DeviceId`, `DeviceName`, `AccountName`, `ProcessUniqueId`, `InitiatingProcessUniqueId`, `FolderPath`, `FileName`, `RemoteIP`, `RemotePort`, `LogonType`.
+
+**Containment checkpoint**
+
+Preserve volatile process and network state before reboot. Isolate the host only after confirming active execution, persistence, or egress; verify cron, systemd, launchd, and SSH key changes on a copy or read-only snapshot first.
+
+---
+
+## 17. Gap-fill edge scenarios
+
+**Ordered query path**
+
+1. `25_ir_scenario_gap_fill_ir.kql` Query 25.1, Query 25.2, Query 25.3, Query 25.4: USB or PnP device activity, cryptominer process command lines, mining pool or stratum connections, and HTML smuggling drops.
+2. `25_ir_scenario_gap_fill_ir.kql` Query 25.5, Query 25.6, Query 25.7, Query 25.8: DCSync or replication tooling, AS-REP roasting tooling, PIM role activation or eligibility changes, and device-code authentication flow review.
+3. `25_ir_scenario_gap_fill_ir.kql` Query 25.9, Query 25.10, Query 25.11, Query 25.12, Query 25.13: source-control or DevOps SaaS activity, external or anonymous sharing, mailbox delegation, service-principal credential additions, and QR-code email lures.
+4. `25_ir_scenario_gap_fill_ir.kql` Query 25.14: Unix setuid, sudo, pkexec, capability, and privileged-group changes.
+5. `25_ir_scenario_gap_fill_ir.kql` Query 25.15, Query 25.16, Query 25.17: mass cloud or mailbox deletion, Conditional Access or authentication-policy changes, and device enrollment or registration changes.
+6. `docs/IR_SCENARIO_MASTER_LIST.md`: master status for all phases and explicit telemetry gaps such as clipboard capture, process-injection API calls, file time-stomping, named-pipe C2, DDoS volume, and leak-site activity.
+
+**Expected evidence**
+
+Device mount or PnP metadata, miner process and pool destination, HTML or script file origin, directory replication or AS-REP command line, PIM actor and role, authentication flow details, SaaS object and actor, sharing or mailbox permission, service-principal credential change, QR-lure subject and URL count, and Unix command line.
+
+**Pivot keys**
+
+`DeviceId`, `DeviceName`, `ActionType`, `FileName`, `FolderPath`, `ProcessCommandLine`, `RemoteIP`, `RemotePort`, `RemoteUrl`, `AccountUpn`, `AccountDisplayName`, `ActionType`, `ObjectName`, `ObjectId`, `IPAddress`, `SHA256`, `ReportId`.
+
+**Containment checkpoint**
+
+Do not block a mining pool, sharing domain, or source-control service from a single hit. Confirm payload execution, persistence, or data movement first; preserve process, network, audit, and file evidence before remediation.

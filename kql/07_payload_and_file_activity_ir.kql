@@ -1,20 +1,31 @@
 // ============================================================================
+// Microsoft Defender XDR IR KQL Runbook
 // File: 07_payload_and_file_activity_ir.kql
 // Domain: Payload delivery, file drops, and file activity
-// Purpose: File and payload incident response hunts for Microsoft Defender
-//          XDR Advanced Hunting.
+// Purpose: Hunt for staged payloads, downloaded files, suspicious file writes, and drop-to-execution chains during incident response.
+// Coverage: Executable and script drops in writable paths, web shell extensions in web roots, archive and disk-image drops, internet-origin files, renamed executables, download tooling, DLL writes, startup and profile drops, Office and browser writes, prevalence, double extensions, and drop-to-execution correlation.
+// Tables: DeviceFileEvents, DeviceProcessEvents
 // Design rules:
-//   - Defender XDR Advanced Hunting tables only, per schema/xdr_tables.json.
-//   - Every query filters on Timestamp with ago() or a StartTime variable.
-//   - One query per block, two blank lines between blocks.
-//   - No containment actions, automatic response logic, or Sentinel tables.
-//   - CustomDetection-Ready queries use one table and no join or union.
-// Classification summary:
-//   CustomDetection-Ready: 11
-//   Hunting-Only: 4
-// Tier summary: T1=2, T2=9, T3=3, T4=1
+//   - Defender XDR Advanced Hunting tables only (schema/xdr_tables.json).
+//   - Every query filters Timestamp first with ago() or datetime().
+//   - One standalone query per block; two blank lines between queries.
+//   - Complex queries carry inline comments explaining stages and thresholds.
+//   - No containment actions or automatic response logic.
+// Classification summary: 11 CustomDetection-Ready, 4 Hunting-Only.
+// Tier summary: T1=2, T2=9, T3=3, T4=1.
+// Sections:
+//   1. Initial file drops, downloads, and renamed binaries
+//   2. Persistence-adjacent and process-originated file writes
+//   3. Drop-to-execution chains
+//   4. Prevalence, disguised names, and secondary staging paths
 // ============================================================================
 
+
+// ============================================================================
+// SECTION 1: Initial file drops, downloads, and renamed binaries
+// Covers: 7.1, 7.2, 7.3, 7.4, 7.5, 7.6
+// Focus: Spot staged payload files, web shell drops, archive and disk-image artifacts, internet-origin files, renamed binaries, and download activity before execution.
+// ============================================================================
 
 // Query 7.1 [Tier 1]: Executable and script drops in staging directories
 // Classification: CustomDetection-Ready
@@ -104,6 +115,12 @@ DeviceProcessEvents
 | order by Timestamp desc
 
 
+// ============================================================================
+// SECTION 2: Persistence-adjacent and process-originated file writes
+// Covers: 7.7, 7.8, 7.9
+// Focus: Find DLL writes, startup and profile drops, and executable or script files written by Office and browser processes.
+// ============================================================================
+
 // Query 7.7 [Tier 2]: Suspicious DLL writes in user-writable directories
 // Classification: CustomDetection-Ready
 // What it catches: DLL files written under Temp, AppData, ProgramData, Public, or PerfLogs.
@@ -150,23 +167,32 @@ DeviceFileEvents
 | order by Timestamp desc
 
 
+// ============================================================================
+// SECTION 3: Drop-to-execution chains
+// Covers: 7.10, 7.11
+// Focus: Confirm whether a dropped executable or an internet-origin download was later launched on the same device.
+// ============================================================================
+
 // Query 7.10 [Tier 3]: Dropped executable followed by execution
 // Classification: Hunting-Only
 // What it catches: An executable file creation and a later process launch sharing device, name, and hash.
 // MITRE ATT&CK: T1204.002, T1059
 // Tuning: Limit the lookback or raise the time window after reviewing normal installer behavior.
 // ----------------------------------------------------------------------------
-let StartTime = ago(7d);
-let drops = DeviceFileEvents
-    | where Timestamp >= StartTime
-    | where ActionType == "FileCreated"
-    | where FileName matches regex @"(?i)\.(exe|scr|msi|com|bat|cmd|ps1|vbs|js|hta)$"
-    | project DeviceId, DropTime = Timestamp, FileName, FolderPath, SHA1, SHA256, DropInitiator = InitiatingProcessFileName, DropReportId = ReportId;
-let launches = DeviceProcessEvents
-    | where Timestamp >= StartTime
-    | project DeviceId, FileName, SHA1, SHA256, ExecTime = Timestamp, ProcessCommandLine, AccountName, ExecInitiator = InitiatingProcessFileName, ExecReportId = ReportId;
-drops
-| join kind=inner launches on DeviceId, SHA1, FileName
+// Anchor both stages to the same lookback so drop and launch timestamps are comparable.
+DeviceFileEvents
+| where Timestamp >= ago(7d)
+| where ActionType == "FileCreated"
+| where FileName matches regex @"(?i)\.(exe|scr|msi|com|bat|cmd|ps1|vbs|js|hta)$"
+| project DeviceId, DropTime = Timestamp, FileName, FolderPath, SHA1, SHA256, DropInitiator = InitiatingProcessFileName, DropReportId = ReportId
+// Join on device, SHA-1, and file name to confirm the dropped artifact was the process that launched.
+| join kind=inner (
+    // Capture execution-side hashes and process context for the same artifact.
+    DeviceProcessEvents
+    | where Timestamp >= ago(7d)
+    | project DeviceId, FileName, SHA1, SHA256, ExecTime = Timestamp, ProcessCommandLine, AccountName, ExecInitiator = InitiatingProcessFileName, ExecReportId = ReportId
+) on DeviceId, SHA1, FileName
+// A 30-minute window limits unrelated launches while allowing installer or user delay.
 | where ExecTime >= DropTime and ExecTime <= DropTime + 30m
 | project DropTime, ExecTime, DeviceId, FileName, FolderPath, SHA1, SHA256, ProcessCommandLine, AccountName, DropInitiator, ExecInitiator, DropReportId, ExecReportId
 | order by ExecTime desc
@@ -178,20 +204,29 @@ drops
 // MITRE ATT&CK: T1105, T1204.002
 // Tuning: Browser update executables can match; inspect the origin URL and signer.
 // ----------------------------------------------------------------------------
-let StartTime = ago(7d);
-let downloads = DeviceFileEvents
-    | where Timestamp >= StartTime
-    | where isnotempty(FileOriginUrl) or isnotempty(FileOriginIP)
-    | project DeviceId, FileName, FolderPath, SHA256, DownloadTime = Timestamp, FileOriginUrl, FileOriginIP, DownloadInitiator = InitiatingProcessFileName, DownloadReportId = ReportId;
-let launches = DeviceProcessEvents
-    | where Timestamp >= StartTime
-    | project DeviceId, FileName, SHA256, ExecTime = Timestamp, ProcessCommandLine, AccountName, ExecInitiator = InitiatingProcessFileName, ExecReportId = ReportId;
-downloads
-| join kind=inner launches on DeviceId, FileName, SHA256
+// Identify files with internet-origin metadata before looking for later execution.
+DeviceFileEvents
+| where Timestamp >= ago(7d)
+| where isnotempty(FileOriginUrl) or isnotempty(FileOriginIP)
+| project DeviceId, FileName, FolderPath, SHA256, DownloadTime = Timestamp, FileOriginUrl, FileOriginIP, DownloadInitiator = InitiatingProcessFileName, DownloadReportId = ReportId
+// Match device, file name, and SHA-256 so the launch is tied to the downloaded artifact.
+| join kind=inner (
+    // Capture process launch time and command line for the execution-side join.
+    DeviceProcessEvents
+    | where Timestamp >= ago(7d)
+    | project DeviceId, FileName, SHA256, ExecTime = Timestamp, ProcessCommandLine, AccountName, ExecInitiator = InitiatingProcessFileName, ExecReportId = ReportId
+) on DeviceId, FileName, SHA256
+// Keep launches within 30 minutes of the download.
 | where ExecTime >= DownloadTime and ExecTime <= DownloadTime + 30m
 | project DownloadTime, ExecTime, DeviceId, FileName, FolderPath, FileOriginUrl, FileOriginIP, ProcessCommandLine, AccountName, DownloadInitiator, ExecInitiator, DownloadReportId, ExecReportId
 | order by ExecTime desc
 
+
+// ============================================================================
+// SECTION 4: Prevalence, disguised names, and secondary staging paths
+// Covers: 7.12, 7.13, 7.14, 7.15
+// Focus: Use rarity, double extensions, PerfLogs and ProgramData drops, and paired executable-archive writes to separate unusual activity from common installers.
+// ============================================================================
 
 // Query 7.12 [Tier 3]: Rare executable file names and paths
 // Classification: Hunting-Only
@@ -199,12 +234,13 @@ downloads
 // MITRE ATT&CK: T1105, T1036
 // Tuning: Lower the prevalence threshold for large fleets; exclude standard OS directories.
 // ----------------------------------------------------------------------------
-let StartTime = ago(7d);
 DeviceFileEvents
-| where Timestamp >= StartTime
+| where Timestamp >= ago(7d)
 | where ActionType in~ ("FileCreated", "FileModified")
 | where FileName matches regex @"(?i)\.(exe|dll|scr|com|bat|cmd|ps1|vbs|js|hta|msi)$"
+// Count distinct devices and events per file name and folder to measure fleet prevalence.
 | summarize Devices = dcount(DeviceId), Events = count(), FirstSeen = min(Timestamp), LastSeen = max(Timestamp), SampleProcess = take_any(InitiatingProcessFileName), SampleReportId = take_any(ReportId) by FileName, FolderPath
+// Keep only paths observed on two or fewer devices after fleet-wide aggregation.
 | where Devices <= 2
 | order by Events desc
 
@@ -244,19 +280,24 @@ DeviceFileEvents
 // MITRE ATT&CK: T1074.001, T1105
 // Tuning: Confirm whether software installers or backup agents create paired files in your fleet.
 // ----------------------------------------------------------------------------
-let StartTime = ago(7d);
-let files = DeviceFileEvents
-    | where Timestamp >= StartTime
+// Gather recent file creations; the executable and archive branches filter the same base inline.
+DeviceFileEvents
+| where Timestamp >= ago(7d)
+| where ActionType == "FileCreated"
+| project DeviceId, DeviceName, FileName, FolderPath, EventTime = Timestamp, SHA256, InitiatingProcessFileName, ReportId
+// Executable or script drops with folder and time retained for the sibling join.
+| where FileName matches regex @"(?i)\.(exe|scr|msi|bat|cmd|ps1|vbs|js|hta)$"
+| project DeviceId, DeviceName, FolderPath, ExeTime = EventTime, ExeName = FileName, ExeProcess = InitiatingProcessFileName
+// Match executable and archive drops by device and folder rather than by shared command line.
+| join kind=inner (
+    // Archive or disk-image drops in the same lookback window.
+    DeviceFileEvents
+    | where Timestamp >= ago(7d)
     | where ActionType == "FileCreated"
-    | project DeviceId, DeviceName, FileName, FolderPath, EventTime = Timestamp, SHA256, InitiatingProcessFileName, ReportId;
-let exes = files
-    | where FileName matches regex @"(?i)\.(exe|scr|msi|bat|cmd|ps1|vbs|js|hta)$"
-    | project DeviceId, DeviceName, FolderPath, ExeTime = EventTime, ExeName = FileName, ExeProcess = InitiatingProcessFileName;
-let archives = files
     | where FileName matches regex @"(?i)\.(zip|rar|7z|tar|gz|iso|img|vhdx?)$"
-    | project DeviceId, FolderPath, ArchiveTime = EventTime, ArchiveName = FileName;
-exes
-| join kind=inner archives on DeviceId, FolderPath
+    | project DeviceId, FolderPath, ArchiveTime = Timestamp, ArchiveName = FileName
+) on DeviceId, FolderPath
+// Keep only archives created within fifteen minutes after the executable drop.
 | where ArchiveTime >= ExeTime and ArchiveTime <= ExeTime + 15m
 | project DeviceId, DeviceName, FolderPath, ExeName, ExeTime, ExeProcess, ArchiveName, ArchiveTime
 | order by ArchiveTime desc

@@ -8074,7 +8074,48 @@
     },
     "MessageContents": {
       "url": "https://learn.microsoft.com/en-us/defender-xdr/advanced-hunting-messagecontents-table",
-      "columns": []
+      "columns": [
+        {
+          "name": "Timestamp",
+          "type": "datetime",
+          "description": "Date and time when the message was delivered"
+        },
+        {
+          "name": "TeamsMessageId",
+          "type": "string",
+          "description": "Unique identifier for the message"
+        },
+        {
+          "name": "ThreadId",
+          "type": "string",
+          "description": "Unique identifier for the channel or chat thread"
+        },
+        {
+          "name": "ThreadName",
+          "type": "string",
+          "description": "Name of the channel or chat thread"
+        },
+        {
+          "name": "MessageSnippet",
+          "type": "string",
+          "description": "Snippet of the message"
+        },
+        {
+          "name": "ThreadType",
+          "type": "string",
+          "description": "Type of thread"
+        },
+        {
+          "name": "SenderEmailAddress",
+          "type": "string",
+          "description": "Email address of the message sender"
+        },
+        {
+          "name": "SenderObjectId",
+          "type": "string",
+          "description": "Object ID of the message sender"
+        }
+      ]
     },
     "MessageEvents": {
       "url": "https://learn.microsoft.com/en-us/defender-xdr/advanced-hunting-messageevents-table",

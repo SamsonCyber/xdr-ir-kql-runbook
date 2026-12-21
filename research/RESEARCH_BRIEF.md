@@ -2,6 +2,8 @@
 
 Query-builder notes for the Microsoft Defender XDR incident response library. Research date: 2026-12-21. Sources are listed in `docs/SOURCES.md`. Table and column checks use `schema/xdr_tables.json`.
 
+House-style note: this research brief preserves source patterns as notes, and some external examples may use `let`, `materialize`, or `externaldata`. The shipped `kql/` library rewrites every query in table-first, no-let style with inline values and inline subqueries. Use the research notes for sourcing and field grounding, not as permission to reintroduce helper variables into query files.
+
 Verification labels used here:
 
 - VERIFIED: confirmed in a fetched Microsoft Learn page, a fetched vendor or community post, fetched public query text, or the local schema catalog.
@@ -16,17 +18,17 @@ Values below appear in fetched official sample queries, fetched Tech Community o
 
 | Table | Verified ActionType values | Evidence |
 |---|---|---|
-| DeviceEvents | AmsiScriptContent, AntivirusDetection, AntivirusScanCompleted, AntivirusScanCancelled, AsrOfficeChildProcessAudited, AsrOfficeChildProcessBlocked, BrowserLaunchedToOpenUrl, DeviceBootAttestationInfo, DnsQueryResponse, ExploitGuardNetworkProtectionBlocked, FirewallInboundConnectionBlocked, FirewallInboundConnectionToAppBlocked, FirewallOutboundConnectionBlocked, NamedPipeEvent, OpenProcessApiCall, PnpDeviceConnected, PowerShellCommand, ScheduledTaskCreated, ServiceInstalled, SmartScreenAppWarning, SmartScreenUrlWarning, SmartScreenUserOverride, TamperingAttempt, UsbDriveMounted, UserAccountCreated, FileCreated | Official Microsoft sample repo, Tech Community 1795046 and 824152, Wizard Cyber Sliver post, Bert-Jan Pals repo |
+| DeviceEvents | AmsiScriptContent, AntivirusDetection, AntivirusScanCompleted, AntivirusScanCancelled, AntivirusTroubleshootModeEvent, AsrOfficeChildProcessAudited, AsrOfficeChildProcessBlocked, AsrExecutableEmailContentBlocked, AsrOfficeCommAppChildProcessBlocked, AsrObfuscatedScriptBlocked, AsrScriptExecutableDownloadBlocked, AsrPersistenceThroughWmiBlocked, AsrPsexecWmiChildProcessBlocked, AsrOfficeMacroWin32ApiCallsBlocked, AsrExecutableOfficeContentBlocked, AsrOfficeProcessInjectionBlocked, AsrAdobeReaderChildProcessBlocked, AsrLsassCredentialTheftBlocked, AsrUntrustedExecutableBlocked, AsrUntrustedUsbProcessBlocked, AsrRansomwareBlocked, AsrVulnerableSignedDriverBlocked, BrowserLaunchedToOpenUrl, ControlledFolderAccessViolationAudit, ControlledFolderAccessViolationBlocked, CreateRemoteThreadApiCall, DeviceBootAttestationInfo, DnsQueryResponse, ExploitGuardNetworkProtectionBlocked, FirewallInboundConnectionBlocked, FirewallInboundConnectionToAppBlocked, FirewallOutboundConnectionBlocked, LdapSearch, NamedPipeEvent, NetworkProtectionUserBypassEvent, OpenProcessApiCall, PnpDeviceConnected, PowerShellCommand, ProcessCreatedUsingWmiQuery, ScheduledTaskCreated, ServiceInstalled, ShellLinkCreateFileEvent, SmartScreenAppWarning, SmartScreenUrlWarning, SmartScreenUserOverride, TamperingAttempt, UsbDriveMounted, UserAccountCreated, FileCreated, WriteProcessMemoryApiCall | Official Microsoft sample repo, Tech Community 1795046 and 824152, Wizard Cyber Sliver post, Bert-Jan Pals repo, LearningKijo and benscha and cyb3rmik3 query repos |
 | DeviceProcessEvents | ProcessCreated | Official sample repo and community queries |
-| DeviceNetworkEvents | ConnectionSuccess, InboundConnectionAccepted, ListeningConnectionCreated, InboundInternetScanInspected | Official sample repo, Ridgeline beacon post, Bert-Jan Pals repo |
+| DeviceNetworkEvents | ConnectionSuccess, InboundConnectionAccepted, ListeningConnectionCreated, InboundInternetScanInspected, DnsConnectionInspected, HttpConnectionInspected, SslConnectionInspected | Official sample repo, Ridgeline beacon post, Bert-Jan Pals repo, cyb3rmik3 DNS and URL marker queries, benscha ShadowCloud query |
 | DeviceNetworkEvents (aggregated) | ConnectionSuccessAggregatedReport, ConnectionFailedAggregatedReport | Bluraven post describes both; the query uses `ActionType endswith "AggregatedReport"`. Confirm availability in the tenant |
-| DeviceFileEvents | FileCreated, FileRenamed, FileModified | Official sample repo, Bert-Jan Pals repo |
-| DeviceRegistryEvents | RegistryValueSet, RegistryKeyCreated | Official sample repo, johnB007 repo, Ridgeline KQL reference, Wizard Cyber TrojanPony post |
+| DeviceFileEvents | FileCreated, FileRenamed, FileModified, FileDeleted | Official sample repo, Bert-Jan Pals repo, LearningKijo and benscha queries. One benscha query also uses FileRead, which conflicts with the repo telemetry note that reads are not recorded, so probe FileRead before use |
+| DeviceRegistryEvents | RegistryValueSet, RegistryKeyCreated, RegistryKeyDeleted, RegistryValueDeleted, RegistryKeyRenamed | Official sample repo, johnB007 repo, Ridgeline KQL reference, Wizard Cyber TrojanPony post, LearningKijo and benscha queries |
 | DeviceLogonEvents | LogonSuccess, LogonFailed | Official sample repo, Tech Community 1795046 |
-| IdentityLogonEvents | LogonSuccess, LogonFailed | Official sample repo |
-| IdentityDirectoryEvents | Group Membership changed, Account Password changed, Account Password Never Expires changed, Account Supported Encryption Types changed, Potential lateral movement path identified, SAM Account Name changed, Service creation | Official sample repo, Tech Community 2404305 |
+| IdentityLogonEvents | LogonSuccess, LogonFailed; LogonType values include OAuth2:Token for Exchange Online OAuth password spray queries | Official sample repo, LearningKijo OAuth password spray query |
+| IdentityDirectoryEvents | Group Membership changed, Account Password changed, Account Password Never Expires changed, Account Supported Encryption Types changed, Potential lateral movement path identified, SAM Account Name changed, Service creation, UserPasswordChanged, UserPasswordReset | Official sample repo, Tech Community 2404305, benscha RBCD query |
 | IdentityQueryEvents | LDAP query, DNS query | Official sample repo |
-| CloudAppEvents | MailItemsAccessed, AddedToGroup, Consent to application., Add service principal credentials., Add service principal., Add member to role., Add delegated permission grant., Set domain authentication., Set federation settings on domain., Update StsRefreshTokenValidFrom Timestamp., FileUploaded, private_repository_forking.enable, AttachGroupPolicy, AttachRolePolicy, AttachUserPolicy, CreatePolicy, DeleteGroupPolicy, DeletePolicy, DeleteRolePolicy, DeleteUserPolicy, DetachGroupPolicy, PutUserPolicy, PutGroupPolicy, CreatePolicyVersion, DeletePolicyVersion, DetachRolePolicy | Official sample repo, Tech Community 1893857 and 3036692 |
+| CloudAppEvents | MailItemsAccessed, AddedToGroup, Consent to application., Add application., Update application., Add service principal., Add service principal credentials., Add member to role., Add delegated permission grant., Set domain authentication., Set federation settings on domain., Update StsRefreshTokenValidFrom Timestamp., FileUploaded, private_repository_forking.enable, AttachGroupPolicy, AttachRolePolicy, AttachUserPolicy, CreatePolicy, DeleteGroupPolicy, DeletePolicy, DeleteRolePolicy, DeleteUserPolicy, DetachGroupPolicy, PutUserPolicy, PutGroupPolicy, CreatePolicyVersion, DeletePolicyVersion, DetachRolePolicy, New-InboxRule, Set-InboxRule, Enable-InboxRule, Set-Mailbox, Set-TransportRule, New-TransportRule, UpdateInboxRules, Update, ElevateAccess Microsoft.Authorization, Add app role assignment to service principal. | Official sample repo, Tech Community 1893857 and 3036692, LearningKijo OAuth, BEC, and AiTM query sets, Mango Sandstorm query |
 | UrlClickEvents | ClickAllowed, ClickBlocked, UrlScanInProgress, UrlErrorPage | Tech Community 3295096 |
 | CloudAuditEvents | Unknown, Create, Read, Update, Delete, Other | Learn schema description for ActionType |
 | CloudPolicyEnforcementEvents | Audit, Deny, Allow | Learn schema description for ActionType |
@@ -40,8 +42,13 @@ Notes that matter when writing filters:
 - AWS IAM action names in CloudAppEvents are provider-native strings. The Tech Community query uses `in~` for them, which is the right choice for case-insensitive matching.
 - `Asr...` values are a family. A prefix filter such as `ActionType startswith "Asr"` is a safe way to summarize ASR activity without listing every rule event. Marc-Antoine Lambert's query uses this pattern.
 - `UrlClickEvents.IsClickedThrough` is typed as bool in the schema. The 2022 Tech Community sample compares it to the string `"0"`. Prefer a bool comparison or `tobool()` after validating a sample.
-- `FileDeleted`, `RegistryKeyDeleted`, `RegistryKeyRenamed`, and other deletion-side ActionType values are not in the verified list above. Confirm them in the portal before using them in a query or detection.
+- `RegistryKeyDeleted`, `RegistryKeyRenamed`, `RegistryValueDeleted`, `FileDeleted`, and `UserPasswordChanged`/`UserPasswordReset` were added from fetched public query text, not from Microsoft Learn. Treat them as tenant-probe values and confirm before production use.
 - `DeviceEvents.AdditionalFields` carries per-ActionType JSON. Verified keys include `DnsQueryString`, `PipeName`, `NamedPipeEnd`, `ServiceName`, `ServiceFileName`, `DriveLetter`, `IsAudit`, and `uniqueEventsAggregated` (on DeviceNetworkEvents). Parse the field with `parse_json()` and cast with `tostring()` or `toint()`.
+- The `Asr*` values above are a partial list of the ASR family. Prefer `ActionType startswith "Asr"` for summaries, and use exact values only after a tenant probe returns them.
+- `DnsConnectionInspected`, `HttpConnectionInspected`, and `SslConnectionInspected` are network-layer inspection events. cyb3rmik3 queries show `AdditionalFields.query`, `rcode_name`, `direction`, `method`, and `uri` as JSON keys. These are different from `DnsQueryResponse` on DeviceEvents.
+- `New-InboxRule`, `Set-InboxRule`, `Set-Mailbox`, and `Set-TransportRule` are Exchange Online actions in CloudAppEvents used in BEC and AiTM query sets. `OAuth2:Token` is a `LogonType` value on IdentityLogonEvents, not an ActionType.
+- `FileRead` appears in one benscha DeviceFileEvents query for RDP bitmap cache access. The repo telemetry notes state read-only access is not recorded, so treat `FileRead` as TENANT-PROBE until a returned row confirms it.
+- `DeviceProcessEvents` verification can be widened with `InitiatingProcessUniqueId` and `ProcessUniqueId`; process identity should not rely on PID alone.
 
 ## 2. High-value tables and columns
 
@@ -116,6 +123,47 @@ EmailEvents does not expose an ActionType column. Use `DeliveryAction`, `Deliver
 | DeviceTvmSecureConfigurationAssessment | DeviceId, DeviceName, OSPlatform, ConfigurationId, ConfigurationCategory, ConfigurationSubcategory, ConfigurationImpact, IsCompliant, IsApplicable, Context | Control posture and misconfiguration context |
 
 TVM notes: `DeviceTvmSoftwareInventory` is a current snapshot, not an install history. It is available in Defender XDR Advanced Hunting but is not ingested into Microsoft Sentinel. Use `DeviceTvmSoftwareEvidenceBeta` for registry and disk paths, and use `DeviceRegistryEvents` or `DeviceProcessEvents` for install and uninstall chronology.
+
+## 3. Advanced KQL toolkit for IR
+
+These are the KQL building blocks used by the fetched IR query sets. Every column named in the examples exists in `schema/xdr_tables.json`.
+
+| Pattern | KQL shape | Use it for | Guardrail |
+|---|---|---|---|
+| Scoped parameters | `let CompromisedDevice = "host"; let SearchWindow = 48h;` | Keep an IR query reusable across devices, users, and windows | Replace values at the top, not inline in every filter |
+| External IOC list | `let List = externaldata(Artifact:string)[@"https://.../iocs.csv"] with (format="csv", ignoreFirstRecord=true);` | Hunt against a feed, LOLRMM catalog, TLD list, or stealer filename list | Hunting only. Review the CSV and host it on a trusted URL. Not supported in Custom Detection rules |
+| Materialize reused subqueries | `let Sessions = materialize(EntraIdSignInEvents | ...);` | Reuse one expensive result in several joins or summaries | Materialize after the time filter and projection |
+| Union of heterogeneous hunts | `union isfuzzy=true (ASREvents), (SmartScreenEvents), (AntivirusDetections)` | Build one timeline of multiple malicious event types on a device | Each branch must project the same columns; `isfuzzy` tolerates missing branches |
+| Row-to-row gaps | `order by ... asc | serialize | extend gap = datetime_diff('second', Timestamp, prev(Timestamp))` | Beaconing, login bursts, rapid file changes | Guard the `prev()` comparison with device or destination equality |
+| Next-row delta | `sort by Timestamp asc | extend deltaMs = datetime_diff('millisecond', next(Timestamp, 1), Timestamp)` | Rapid follow-on actions in an incident timeline | kqlquery IR1 uses this to time actions after initial execution |
+| User agent parsing | `extend OS = tostring(parse_user_agent(UserAgent, "os").OperatingSystemFamily)` | Token theft, session hijack, unusual browser or OS pairs | Parse after the time filter; handle empty UserAgent |
+| URL parsing | `extend Host = tostring(parse_url(Url).Host)` | Join email clicks to network activity, extract domains | `RemoteUrl` may hold only SNI or host data |
+| CIDR checks | `ipv4_is_private(RemoteIP)`, `evaluate ipv4_lookup(CIDRASN, IPAddress, CIDR, return_unmatched=true)` | Exclude internal traffic, map IPs to ASNs | ASN lookup needs an externaldata CIDR table; keep it materialized |
+| Dynamic arrays | `mv-expand RecipientDetails`, `mv-expand IPAddress = IPAddressList to typeof(string)` | Expand recipients, permissions, IP lists, activity objects | Expand after summarizing or projecting to keep row counts low |
+| Dynamic bag unpack | `evaluate bag_unpack(Permissions, columnsConflict='keep_source')` | Flatten OAuth permissions or JSON bags into columns | `bag_unpack` is hunting-only in this repo standard |
+| Lookup | `lookup kind=inner Indicators on NormalizedFileName` | Attach a small indicator table to a big event table | Lookup matches one key; keep indicator tables distinct |
+| Join hints | `join hint.shufflekey = AccountObjectId`, `join hint.strategy = broadcast EmailUrlInfo` | High-cardinality keys; small left table with huge right table | Broadcast only when the left side is small |
+| Conditional counts | `countif(ActionType == "LogonFailed")`, `dcountif(Account, ActionType == "LogonFailed")` | Failed versus successful event ratios | Name the output columns for triage |
+| Time-series anomaly | `extend anomalies = series_decompose_anomalies(ConnCounts, 1.5, -1)` | Hourly beacon uniformity, volume spikes | Needs a regular time bin and enough points |
+| Enrichment functions | `invoke FileProfile("SHA1", 500)`, `invoke DeviceFromIP()` | Prevalence, signer, first and last seen; local IP to device | FileProfile 1 to 1000 records per call; DeviceFromIP local IPs only |
+| Column tolerance | `extend ProcessUniqueId = tostring(column_ifexists("InitiatingProcessUniqueId", ""))` | Port queries across tenants with schema drift | Do not hide a missing required column with a silent fallback |
+| Scoped table search | `search in (EmailEvents, EmailAttachmentInfo, IdentityInfo) "invoice"` | Find a token without scanning every table | Scope the table list; avoid unscoped `search` and `union` |
+
+Externaldata hunt example, adapted from the LearningKijo Mango Sandstorm query:
+
+```kql
+let MangoSandstorm = externaldata(Type:string, Artifact:string)
+    [@"https://raw.githubusercontent.com/LearningKijo/KQL/main/KQL-Effective-Use/11-kql-MTDI-MangoSandstorm-IoCs.csv"]
+    with (format='csv', ignorefirstrecord=true);
+let Domains = materialize(MangoSandstorm | where Type == "domain" | project Artifact);
+let IPs = materialize(MangoSandstorm | where Type == "ip" | project Artifact);
+DeviceNetworkEvents
+| where Timestamp > ago(14d)
+| where RemoteUrl has_any (Domains) or RemoteIP in (IPs)
+| project Timestamp, DeviceId, DeviceName, ActionType, RemoteIP, RemoteUrl, RemotePort, InitiatingProcessFileName
+```
+
+Externaldata and `evaluate` are hunting-only. The repo standard's `CustomDetection-Ready` class excludes `externaldata`, `evaluate`, `join`, and `union`.
 
 ## 4. Public query patterns worth adapting
 
@@ -289,6 +337,131 @@ DeviceRegistryEvents
 
 The full post also uses Unicode-script regex and token lists. Keep the query narrow and allow-list known admin RunMRU entries before promoting it to a detection.
 
+### Pattern L: Session token theft and hijack from one SessionId
+
+benscha's session hijack query groups Entra sign-ins by `SessionId` and flags one session that appears from multiple IPs, operating systems, or browser families in a short window. It uses `parse_user_agent()` and can enrich IPs with an ASN lookup.
+
+```kql
+let Lookback = 12h;
+AADSignInEventsBeta
+| where Timestamp > ago(Lookback)
+| where isnotempty(SessionId)
+| extend OS = tostring(parse_user_agent(UserAgent, "os").OperatingSystemFamily)
+| extend Browser = tostring(parse_user_agent(UserAgent, "browser").BrowserFamily)
+| summarize IPs = dcount(IPAddress), OSFamilies = dcount(OS), Browsers = dcount(Browser),
+    Users = make_set(AccountUpn, 20), IPList = make_set(IPAddress, 20), UserAgents = make_set(UserAgent, 10)
+    by SessionId
+| where IPs > 1 and (OSFamilies > 1 or Browsers > 1)
+```
+
+The benscha version adds `hint.shufflekey=SessionId`, `materialize()`, IP-to-ASN expansion via `ipv4_lookup`, and a second pass over three days. Strip `UserAgent` values such as `node-fetch` to cut service noise. The same SessionId logic links UrlClickEvents and CloudAppEvents activity to the stolen session.
+
+### Pattern M: Mail bombing, external Teams contact, and remote access execution
+
+benscha chains three signals: a short inbound mail burst, a Teams message from an external domain, and a remote access tool launch. The query bins EmailEvents by 15 minutes and requires many messages from many distinct senders, then expands `MessageEvents.RecipientDetails` and pivots to DeviceProcessEvents.
+
+```kql
+let MailBurstWindow = 15m;
+EmailEvents
+| where Timestamp > ago(30d)
+| where EmailDirection =~ "Inbound"
+| summarize Burst = count(), Senders = dcount(SenderFromAddress), FloodStart = min(Timestamp)
+    by UserEmail = tolower(RecipientEmailAddress), FloodBin = bin(Timestamp, MailBurstWindow)
+| where Burst >= 100 and Senders >= 20
+```
+
+Use the mail bomb recipients as the pivot into MessageEvents (`SenderEmailAddress`, `RecipientDetails`) and DeviceProcessEvents for RMM binaries in the next 4 hours. The full benscha query uses 30-day lookback, 2-hour Teams window, and 4-hour endpoint window.
+
+### Pattern N: OAuth app inventory and permission review
+
+benscha's OAuth evaluation query expands `Permissions` and `bag_unpack()`s them, then ranks permission values by app count.
+
+```kql
+OAuthAppInfo
+| where AppStatus == "Enabled"
+| mv-expand Permissions
+| evaluate bag_unpack(Permissions, columnsConflict='keep_source')
+| summarize ArgMax = arg_max(Timestamp, *), AppCount = dcount(OAuthAppId) by PermissionValue
+| order by AppCount desc
+```
+
+Join back to CloudAppEvents on `OAuthAppId` for consent and admin-consent activity, and project `AppName`, `VerifiedPublisher`, `PrivilegeLevel`, `IsAdminConsented`, `ConsentedUsersCount`, `AppOrigin`, `RiskScore`, and `AssignedRoles`. LearningKijo's OAuth query set pairs `Add application.` and `Update application.` in CloudAppEvents with risky sign-ins and `MailItemsAccessed` bursts.
+
+### Pattern O: RMM tool detection by process version metadata
+
+cyb3rmik3's RMM query uses `ProcessVersionInfoCompanyName` against an external RMM software list. This catches renamed RMM binaries that keep their original version metadata.
+
+```kql
+let RMM = toscalar(
+    externaldata(RMMSoftware:string)[@"https://raw.githubusercontent.com/cyb3rmik3/Hunting-Lists/main/rmm-software.csv"]
+    with (format="csv", ignoreFirstRecord=True)
+    | where isnotempty(RMMSoftware)
+    | summarize make_list(RMMSoftware));
+DeviceProcessEvents
+| where Timestamp > ago(7d)
+| where ProcessVersionInfoCompanyName has_any (RMM)
+| project Timestamp, DeviceName, FileName, FolderPath, ProcessVersionInfoCompanyName,
+    ProcessVersionInfoProductName, ProcessCommandLine, AccountName, InitiatingProcessFileName
+```
+
+Complement with `ProcessVersionInfoProductName` for Rclone and installer detection, and with network and service telemetry for RMM C2 or lateral movement.
+
+### Pattern P: DNS, HTTP, and SSL inspection events
+
+cyb3rmik3's network-layer queries use `DnsConnectionInspected`, `HttpConnectionInspected`, and `SslConnectionInspected` on DeviceNetworkEvents and parse JSON keys from `AdditionalFields`.
+
+```kql
+DeviceNetworkEvents
+| where Timestamp > ago(14d)
+| where ActionType == "DnsConnectionInspected"
+| extend J = todynamic(AdditionalFields)
+| extend Query = tostring(J.query), Rcode = tostring(J.rcode_name), Direction = tostring(J.direction)
+| where Direction == "Out"
+| extend Labels = split(Query, ".")
+| extend TLD = tostring(Labels[array_length(Labels) - 1])
+| summarize Queries = count(), Devices = dcount(DeviceId), Sample = any(Query) by TLD
+| order by Queries desc
+```
+
+The HTTP variant exposes `method` and `uri`; the SSL variant exposes certificate and SNI details. Confirm action type names and JSON keys in the tenant before relying on them.
+
+### Pattern Q: QR code phishing with sender prevalence
+
+LearningKijo's QR query detects QR code URLs delivered from senders not seen in the prior week.
+
+```kql
+let Prevalent = EmailEvents
+| where Timestamp between (ago(7d) .. now() - 24h)
+| where isnotempty(SenderFromAddress)
+| summarize Total = dcount(NetworkMessageId) by SenderFromAddress
+| where Total > 1
+| distinct SenderFromAddress;
+EmailEvents
+| where Timestamp > ago(1d)
+| where EmailDirection == "Inbound"
+| where SenderFromAddress !in (Prevalent)
+| join kind=inner EmailUrlInfo on NetworkMessageId
+| where UrlLocation == "QRCode"
+| distinct SenderFromAddress, Url, NetworkMessageId
+```
+
+`EmailUrlInfo.UrlLocation == "QRCode"` is the key filter. Pair with UrlClickEvents and AADSignInEventsBeta for AiTM follow-on.
+
+### Pattern R: Incident timeline with next() and union
+
+kqlquery IR1 scopes every query with `let CompromisedDevice` and `let SearchWindow`, unions multiple DeviceEvents families into one malicious-activity view, and uses `next(Timestamp, 1)` to measure time to the next action.
+
+```kql
+let SearchWindow = 48h;
+DeviceProcessEvents
+| where Timestamp > ago(SearchWindow)
+| where DeviceName == "<device>"
+| sort by Timestamp asc
+| extend DeltaMs = datetime_diff('millisecond', next(Timestamp, 1), Timestamp)
+```
+
+Use `next()` after `sort`, not `serialize` with `prev()`, when the question is "how long until the next event on this host". Guard against cross-entity deltas by sorting and grouping within one device or user.
+
 ## 5. Common KQL pitfalls
 
 1. ActionType enumeration is portal-side. Run a probe on the target table before using a value that is not in Section 1. Do not guess casing or punctuation.
@@ -313,6 +486,14 @@ The full post also uses Unicode-script regex and token lists. Keep the query nar
 20. `DeviceFromIP` accepts local IP addresses, not public IPs. External IP resolution needs network and proxy telemetry.
 21. Cross-domain identity joins often use `RecipientEmailAddress` on email rows and `AccountUpn` on identity rows. Check which UPN field the table exposes before joining.
 22. Bool output formatting changed from numeric 1 and 0 to True and False in 2026 per the schema changes page. Update scripts and exports that parse raw values.
+23. Several popular repositories mix Sentinel and Defender XDR syntax. benscha and cyb3rmik3 Defender-labelled sections sometimes use `TimeGenerated`, and older snippets across repos mix both conventions. In Defender XDR tables the column is `Timestamp`. Confirm the table and the timestamp column before copy-paste.
+24. Some OAuth and AiTM queries use `RiskLevelDuringSignIn` or `RiskEventTypes` on AADSignInEventsBeta. The current schema catalog lists `RiskLevelAggregated` (0, 1, 10, 50, 100), `RiskDetails`, and `RiskState`. Verify which risk columns exist in the tenant.
+25. `mvexpand` appears in older Queries; `mv-expand` is the current spelling. Use `mv-expand` in new queries.
+26. `parse_user_agent()` returns a dynamic bag. Cast leaf values with `tostring()`. The one-argument form and the array form return different shapes.
+27. `externaldata`, `evaluate`, `join`, and `union` take a query out of the repo's `CustomDetection-Ready` class. Keep IOC feeds and enrichment logic in hunting queries, then hand off a simplified single-table detection.
+28. `DnsConnectionInspected`, `HttpConnectionInspected`, and `SslConnectionInspected` are network-layer inspection events with JSON in `AdditionalFields`. Field names differ by inspection type; parse with `todynamic()` and test one row before projecting across the fleet.
+29. `CloudAppEvents.RawEventData` is a nested dynamic object whose shape changes by workload. Use `RawEventData.SessionId`, `RawEventData.OperationCount`, `RawEventData.ModifiedProperties`, or `RawEventData.Target` only after checking a sample from the workload.
+30. `EmailUrlInfo.UrlLocation == "QRCode"` is the verified QR filter, and `UrlLocation` also separates body, attachment, and other URL locations. Do not assume every URL row has a body location.
 
 ## 6. 20 concrete query ideas
 
@@ -341,7 +522,150 @@ Every column referenced below exists in `schema/xdr_tables.json`. ActionType val
 | 19 | External admin and risky IP activity | CloudAppEvents where `IsExternalUser == 1 and AccountType == "Admin"`, or `IPCategory == "Risky"`. Join OAuthAppInfo on OAuthAppId to pull PrivilegeLevel, IsAdminConsented, VerifiedPublisher, and RiskScore. | Surfaces external and anonymized admin activity and links OAuth consent to app privilege. |
 | 20 | Mailbox access and storage transfer burst | CloudAppEvents where `ActionType in ("MailItemsAccessed", "FileUploaded", "FileDownloaded")` (add `FileSyncDownloadedFull` after a probe). Summarize events and distinct objects per AccountObjectId, Application, IPAddress, and hour. Compare to a seven-day baseline. | Finds mailbox harvesting and cloud storage collection or exfiltration bursts. |
 
-## 7. Verified probe notes
+## 7. Full IR scenario coverage matrix
+
+This is the coverage map for the runbook. Each row names the primary tables and a starter filter that can be turned into a Tier 1 to Tier 3 query. Rows are INFERRED from verified columns and ActionType values unless tied to a named pattern in Section 4. An empty result does not prove absence: check telemetry coverage in Section 2 and the gaps in Section 5 first.
+
+### 7.1 Triage, scoping, and handoff
+
+| Scenario | Primary tables | Starter filters and columns | Notes |
+|---|---|---|---|
+| Alert triage and evidence expansion | AlertInfo, AlertEvidence, BehaviorInfo, BehaviorEntities | Join on AlertId; filter Severity, Category, ServiceSource, DetectionSource, AttackTechniques; pivot EvidenceRole and EntityType | AlertInfo and AlertEvidence replace DeviceAlertEvents |
+| Cross-domain entity timeline | DeviceProcessEvents, DeviceNetworkEvents, DeviceFileEvents, DeviceRegistryEvents, IdentityLogonEvents, EmailEvents, CloudAppEvents, UrlClickEvents | Filter one DeviceId, AccountUpn, NetworkMessageId, or IP; union or join with a common time window | Project a common shape: Timestamp, Source, Action, Entity, Detail |
+| IOC sweep and prevalence | DeviceFileEvents, DeviceNetworkEvents, DeviceProcessEvents, EmailEvents, CloudAppEvents | SHA256 on files and mail attachments; RemoteIP and RemoteUrl; ProcessCommandLine; SenderFromAddress; IPAddress; join FileProfile on SHA1 or SHA256 | Prevalence decides whether a hit is an incident or a vendor binary |
+| Telemetry coverage and sensor health | DeviceInfo, EmailEvents, CloudAppEvents, AADSignInEventsBeta, IdentityLogonEvents | DeviceInfo SensorHealthState, OnboardingStatus, IsInternetFacing; count rows by table and day | Run before trusting an empty hunt result |
+| Evidence preservation checklist | DeviceProcessEvents, DeviceNetworkEvents, DeviceFileEvents, EmailEvents, AlertEvidence | Capture query ID, exact text, UTC window, device, user, hashes, command lines, mailbox IDs, IPs, and alert IDs | Record before isolation or remediation |
+
+### 7.2 Initial access
+
+| Scenario | Primary tables | Starter filters and columns | Notes |
+|---|---|---|---|
+| Attachment phishing | EmailEvents, EmailAttachmentInfo, EmailUrlInfo, EmailPostDeliveryEvents | DeliveryAction, DeliveryLocation, ThreatTypes, FileName, FileType, SHA256 | Pivot hash into DeviceFileEvents and DeviceProcessEvents |
+| Link phishing and AiTM | UrlClickEvents, EmailEvents, EmailPostDeliveryEvents, AADSignInEventsBeta | ClickAllowed, IsClickedThrough, ThreatTypes, NetworkMessageId; SessionId, UserAgent, IPAddress, ErrorCode | Pattern F and Pattern L |
+| QR code phishing | EmailEvents, EmailUrlInfo, UrlClickEvents | UrlLocation == "QRCode"; sender prevalence over prior 7 days | Pattern Q |
+| BEC and mailbox compromise | EmailEvents, EmailPostDeliveryEvents, CloudAppEvents | EmailDirection Outbound, ForwardingInformation, Subject; New-InboxRule, Set-InboxRule, Set-Mailbox, Set-TransportRule, MailItemsAccessed | Pivot AccountObjectId and SessionId |
+| ClickFix and fake CAPTCHA | DeviceRegistryEvents, DeviceProcessEvents, DeviceEvents | RunMRU RegistryValueSet; msiexec, mshta, powershell, curl; ProcessCommandLine | Pattern K and Microsoft Security ClickFix blog |
+| USB and removable media | DeviceEvents, DeviceFileEvents, DeviceInfo | UsbDriveMounted, PnpDeviceConnected; DriveLetter from AdditionalFields; FileCreated on drive path | Pair mount time with file writes to the drive |
+| Public-facing exploitation and web shell | DeviceProcessEvents, DeviceFileEvents, DeviceNetworkEvents, DeviceTvmSoftwareVulnerabilities | w3wp.exe or worker parent, cmd or powershell child, web root writes, inbound public connections, CVE rows | Preserve logs and memory before recycling app pools |
+| Supply chain and trojanized installer | DeviceProcessEvents, DeviceFileEvents, DeviceImageLoadEvents, DeviceTvmSoftwareInventory | Installer SHA256 and signer, update directory writes, loader DLLs, software version outliers | Compare signed installer hash across hosts |
+| Password spray, MFA fatigue, valid accounts | AADSignInEventsBeta, IdentityLogonEvents, AADSpnSignInEventsBeta | ErrorCode, AuthenticationRequirement, LogonFailed, LogonType OAuth2:Token, Application, IPAddress | Count failures per IP and account before the first success |
+| OAuth consent phishing | CloudAppEvents, OAuthAppInfo | Consent to application., Add application., Update application., IsAdminConsented, PrivilegeLevel, Permissions | Join on OAuthAppId |
+| Session token theft and device code follow-on | AADSignInEventsBeta, UrlClickEvents, CloudAppEvents | SessionId, UserAgent, IPAddress, RiskLevelAggregated, MailItemsAccessed, IPCategory | Pattern L; confirm device code fields in tenant |
+
+### 7.3 Execution
+
+| Scenario | Primary tables | Starter filters and columns | Notes |
+|---|---|---|---|
+| PowerShell and encoded commands | DeviceProcessEvents | FileName in~ powershell.exe or pwsh.exe; ProcessCommandLine flags -enc, -nop, -w hidden, bypass, iex, DownloadString | Read the full command line and parent |
+| LOLBins and script hosts | DeviceProcessEvents | mshta, rundll32, regsvr32, wmic, certutil, bitsadmin, msbuild, wscript, cscript, SyncAppvPublishingServer | Filter parents, paths, and network follow-on |
+| Office and browser child processes | DeviceProcessEvents | InitiatingProcessFileName winword, excel, outlook, browser; FileName powershell, cmd, mshta, msiexec, rundll32 | Rare child chains are the signal |
+| WMI, scheduled tasks, services | DeviceEvents, DeviceProcessEvents, DeviceRegistryEvents | ProcessCreatedUsingWmiQuery, ScheduledTaskCreated, ServiceInstalled; schtasks, sc, wmic; Services ImagePath | Pattern from post-ransomware query sets |
+| RMM and remote admin tools | DeviceProcessEvents, DeviceNetworkEvents | ProcessVersionInfoCompanyName or ProductName against RMM list; service install; remote tool ports | Pattern O; allow-list approved RMM |
+| Install and uninstall commands | DeviceProcessEvents | msiexec /i, /x, /uninstall; winget install or uninstall; ProcessCommandLine | Pattern D |
+| Container and cloud compute execution | CloudProcessEvents, CloudAppEvents, CloudAuditEvents | CloudProcessEvents process and image fields; CloudAppEvents application actions | Confirm connector coverage |
+
+### 7.4 Persistence
+
+| Scenario | Primary tables | Starter filters and columns | Notes |
+|---|---|---|---|
+| Run, RunOnce, and Startup folder | DeviceRegistryEvents, DeviceFileEvents | RegistryValueSet under CurrentVersion Run or RunOnce; FileCreated in Startup | Pattern E for install key, Pattern K for RunMRU |
+| Services and drivers | DeviceRegistryEvents, DeviceEvents, DeviceImageLoadEvents | Services RegistryKey, ImagePath; ServiceInstalled; unsigned or writable-path driver load | Correlate with remote service creation |
+| Scheduled tasks | DeviceEvents, DeviceProcessEvents, DeviceRegistryEvents | ScheduledTaskCreated; schtasks /create; TaskCache keys | Check task action and principal |
+| WMI event subscription | DeviceEvents, DeviceRegistryEvents | ProcessCreatedUsingWmiQuery; strings __EventFilter, CommandLineEventConsumer, ActiveScriptEventConsumer | Confirm event coverage in tenant |
+| Local and domain account persistence | DeviceEvents, IdentityDirectoryEvents, IdentityLogonEvents | UserAccountCreated, UserAccountAddedToLocalGroup; Group Membership changed, UserPasswordChanged | Check privileged group membership |
+| Mailbox rules and forwarding | CloudAppEvents, EmailEvents | New-InboxRule, Set-InboxRule, Enable-InboxRule, Set-Mailbox, Set-TransportRule; ForwardingInformation | Preserve rule and forwarding config before deletion |
+| OAuth apps and service principals | CloudAppEvents, OAuthAppInfo | Add application., Add service principal., Add service principal credentials., IsAdminConsented, AssignedRoles | Pattern N |
+| Federation, domain, and SSO changes | CloudAppEvents, AADSignInEventsBeta | Set federation settings on domain., Set domain authentication.; ErrorCode, Application, ResourceDisplayName | High severity, verify admin actor |
+| Linux and SSH persistence | DeviceFileEvents, DeviceProcessEvents, DeviceInfo | .ssh/authorized_keys, cron, systemd units, shell profile writes; OSPlatform | Defender for Endpoint Linux telemetry |
+| Web shell persistence | DeviceFileEvents, DeviceProcessEvents | FileCreated or FileModified in web roots; w3wp or web server spawning shells | Preserve file hash and command history |
+
+### 7.5 Privilege escalation and credential access
+
+| Scenario | Primary tables | Starter filters and columns | Notes |
+|---|---|---|---|
+| LSASS and process memory access | DeviceEvents, DeviceProcessEvents, DeviceFileEvents | OpenProcessApiCall with FileName lsass.exe; CreateRemoteThreadApiCall; WriteProcessMemoryApiCall; comsvcs or procdump command lines | Preserve memory before isolation |
+| SAM, NTDS, and registry hive theft | DeviceProcessEvents, DeviceFileEvents, DeviceRegistryEvents | ntdsutil, reg save, esentutl; SAM or NTDS.dit file access; registry hive writes | Look for archive staging right after |
+| Kerberos and AD credential attacks | IdentityLogonEvents, IdentityQueryEvents, IdentityDirectoryEvents | Protocol, FailureReason, LDAP query targets, Service creation, Password changed events | Cross-check with AADSignInEventsBeta |
+| Local admin and group changes | DeviceEvents, IdentityDirectoryEvents | UserAccountAddedToLocalGroup; Group Membership changed; DeviceInfo LoggedOnUsers | Compare with change tickets |
+| ADCS and certificate abuse | DeviceFileEvents, DeviceRegistryEvents, IdentityDirectoryEvents | Certificate store writes, cert request tooling, CA and template changes | Requires AD and PKI context |
+| Cloud role and privilege escalation | CloudAppEvents, AADSignInEventsBeta, AADSpnSignInEventsBeta | ElevateAccess Microsoft.Authorization; Add member to role.; Add app role assignment to service principal.; service principal sign-ins | Pattern N and Mango Sandstorm query |
+| UAC bypass and token manipulation | DeviceRegistryEvents, DeviceProcessEvents | Elevated token fields ProcessTokenElevation; auto-elevate registry keys; unusual parent child | ProcessIntegrityLevel helps |
+| Browser credential and cookie theft | DeviceFileEvents, DeviceProcessEvents, DeviceTvmBrowserExtensions | Login Data, Cookies, Local State file writes; browser process children; risky extensions | FileRead is TENANT-PROBE |
+| Cloud secret and key access | CloudKeyVaultEvents, CloudAppEvents, GraphAPIAuditEvents | ActivityName, VaultName, AccountUpn, IPAddress, RequestUri; OAuth scopes | Check vault audit connector |
+
+### 7.6 Defense evasion
+
+| Scenario | Primary tables | Starter filters and columns | Notes |
+|---|---|---|---|
+| Defender, AV, and EDR tampering | DeviceEvents, DeviceRegistryEvents, DeviceProcessEvents | TamperingAttempt, AntivirusTroubleshootModeEvent; exclusion registry writes; Set-MpPreference command lines | Compare to approved admin activity |
+| ASR, CFA, and network protection bypass | DeviceEvents | ActionType startswith Asr; ControlledFolderAccessViolationBlocked or ControlledFolderAccessViolationAudit; NetworkProtectionUserBypassEvent; ExploitGuardNetworkProtectionBlocked | Audit versus block split |
+| ETW, AMSI, and logging tampering | DeviceRegistryEvents, DeviceEvents, DeviceProcessEvents | Autologger keys; AmsiScriptContent; ETW or AMSI command lines | benscha ETW autologger query |
+| Event log and forensic deletion | DeviceProcessEvents, DeviceFileEvents | wevtutil or Clear-EventLog command lines; FileDeleted on log paths; Event log cleared indicators | Pair with device timeline |
+| Shadow copy, backup, and recovery disable | DeviceProcessEvents, DeviceRegistryEvents | vssadmin delete shadows, wbadmin delete, bcdedit recoveryenabled no, disable system restore | Post-ransomware query sets |
+| Masquerading and binary renaming | DeviceProcessEvents, DeviceFileEvents | FileName versus ProcessVersionInfoOriginalFileName and CompanyName; FileRenamed; writable path | Signer and hash checks |
+| Process injection and remote thread | DeviceEvents, DeviceProcessEvents | CreateRemoteThreadApiCall, WriteProcessMemoryApiCall, OpenProcessApiCall; unusual target process | Target path and signer context |
+| IFEO, COM, and CLSID hijack | DeviceRegistryEvents | RegistryKey under Image File Execution Options, CLSID, InprocServer32; RegistryKeyCreated, RegistryValueSet | Check binary path |
+| Firewall, proxy, and boot tampering | DeviceProcessEvents, DeviceRegistryEvents, DeviceEvents | netsh advfirewall, netsh interface portproxy, firewall service registry; SafeBoot keys | Also check listening ports |
+
+### 7.7 Discovery and lateral movement
+
+| Scenario | Primary tables | Starter filters and columns | Notes |
+|---|---|---|---|
+| AD and LDAP reconnaissance | IdentityQueryEvents, IdentityDirectoryEvents | LDAP query, QueryTarget, Query, AccountName, DeviceName | Pattern from Tech Community 2404305 |
+| Host and network discovery commands | DeviceProcessEvents | net view, arp -a, ipconfig, nslookup, net share, whoami, systeminfo, netstat, net localgroup | X post @1ZRR4H |
+| Port and service scanning | DeviceNetworkEvents, DeviceLogonEvents, DeviceEvents | Same initiating process to many RemotePort; repeated failures; firewall block events | Summarize by source and target |
+| RDP lateral movement | DeviceLogonEvents, DeviceNetworkEvents, DeviceProcessEvents, DeviceRegistryEvents | LogonType remote interactive; RemotePort 3389; mstsc; RDP registry changes | X post @cyb3rops RDP artifact |
+| SMB and PsExec | DeviceNetworkEvents, DeviceLogonEvents, DeviceFileEvents, DeviceEvents, DeviceProcessEvents | RemotePort 445; LogonType Network; ShareName; ServiceInstalled; psexec command line | Pair file write with service install |
+| WinRM, WMI, and remote service | DeviceNetworkEvents, DeviceProcessEvents, DeviceEvents | RemotePort 5985 or 5986; wmic and sc; ProcessCreatedUsingWmiQuery; wmiprvse child | Check source host logons |
+| SSH, VNC, and remote tools | DeviceNetworkEvents, DeviceProcessEvents | RemotePort 22 or 5900; ssh.exe; remote admin binaries | Check external source IPs |
+| RMM and tunnel pivoting | DeviceProcessEvents, DeviceNetworkEvents | ProcessVersionInfoCompanyName; tailscale, ngrok, cloudflared command lines; tunnel domains and ports | benscha Tailscale query |
+| Pass-the-hash, pass-the-ticket, and token reuse | DeviceLogonEvents, IdentityLogonEvents, AADSignInEventsBeta | FailureReason, Protocol, LogonType, SessionId, IPAddress, UserAgent | Pattern L |
+
+### 7.8 Collection, exfiltration, and C2
+
+| Scenario | Primary tables | Starter filters and columns | Notes |
+|---|---|---|---|
+| Mailbox collection | CloudAppEvents, EmailEvents, OAuthAppInfo | MailItemsAccessed, RawEventData.OperationCount, SessionId, AccountObjectId, OAuthAppId | Baseline mailbox access by app |
+| File staging and archive creation | DeviceFileEvents, DeviceProcessEvents | FileCreated, FileModified, FileRenamed; 7z, rar, zip command lines; staging folders | benscha stealer staging query |
+| Cloud storage upload and download | CloudAppEvents, CloudStorageAggregatedEvents | FileUploaded, FileDownloaded, FileSyncDownloadedFull; OperationsCount, SuccessfulReadOperations, AnonymousSuccessfulOperations | Check container and account |
+| USB exfiltration | DeviceEvents, DeviceFileEvents | UsbDriveMounted; DriveLetter; FileCreated on drive | Pair mount time with file writes |
+| Email exfiltration | EmailEvents, EmailAttachmentInfo, CloudAppEvents | Outbound EmailDirection, AttachmentCount, EmailSize; FileSize; Set-TransportRule or forwarding | Check external recipients |
+| Rclone and cloud sync tools | DeviceProcessEvents, DeviceNetworkEvents | ProcessVersionInfoProductName has Rclone; rclone command line; cloud storage domains | cyb3rmik3 rclone query |
+| DNS and HTTP exfiltration | DeviceEvents, DeviceNetworkEvents | DnsQueryResponse; DnsConnectionInspected; HttpConnectionInspected; long or high-variety subdomains | Pattern P and DNS tunnel idea |
+| Beaconing cadence | DeviceNetworkEvents | ConnectionSuccess, RemoteIPType Public; serialize gaps, coefficient of variation; AggregatedReport | Patterns B and C |
+| Named pipe C2 | DeviceEvents | NamedPipeEvent; AdditionalFields PipeName and NamedPipeEnd; MSSE pattern | X posts @d4rksystem and @rpargman |
+| Cloud-service C2 | DeviceNetworkEvents, DeviceProcessEvents | RemoteUrl to api.telegram.org, GitHub, Discord, webhooks, object storage; command line tokens | X post @adamtheanalyst |
+| Proxy, tunnel, and Tor | DeviceNetworkEvents, DeviceProcessEvents | ssh -R, ngrok, cloudflared, proxy tools, Tor ports and domains | Check process parent and signer |
+
+### 7.9 Impact
+
+| Scenario | Primary tables | Starter filters and columns | Notes |
+|---|---|---|---|
+| Ransomware encryption and notes | DeviceFileEvents, DeviceProcessEvents | Mass FileRenamed and FileModified, ransomware extensions, note filenames, encryption tooling | Preserve ransom note and extension |
+| Backup and recovery destruction | DeviceProcessEvents, DeviceRegistryEvents | vssadmin, wbadmin, bcdedit, system restore registry, backup service stops | Pattern from post-ransomware blog |
+| Service and process termination | DeviceProcessEvents | net stop, sc stop, taskkill, Stop-Process, service control tools | Sequence before encryption |
+| Account and identity destruction | IdentityDirectoryEvents, CloudAppEvents, IdentityLogonEvents | UserPasswordChanged, Account Password changed, disable and delete actions, mass sign-outs | Check admin actor |
+| Wiper and disk encryption abuse | DeviceProcessEvents, DeviceFileEvents | manage-bde, format, cipher, diskpart, raw disk writes, mass file overwrite | Preserve disk and logs |
+| Hypervisor and ESXi impact | DeviceProcessEvents, DeviceNetworkEvents, DeviceTvmSoftwareVulnerabilities | ESXi admin group creation, hypervisor CVE exploitation, vpxa and hostd activity | LearningKijo ESXi CVE queries |
+
+### 7.10 Cloud, AI, software, and post-incident
+
+| Scenario | Primary tables | Starter filters and columns | Notes |
+|---|---|---|---|
+| Cloud admin and role changes | CloudAppEvents, CloudAuditEvents, AADSpnSignInEventsBeta | IsAdminOperation, AccountType, Add member to role., ElevateAccess Microsoft.Authorization, OperationName | Verify actor and change ticket |
+| OAuth app abuse | CloudAppEvents, OAuthAppInfo | Consent to application., Add application., Update application., IsAdminConsented, PrivilegeLevel, RiskScore | Pattern N |
+| Graph API abuse | GraphAPIAuditEvents | AccountObjectId, ApplicationId, RequestMethod, RequestUri, Scopes, ResponseStatusCode | Check scope and volume |
+| Storage, Key Vault, and container activity | CloudStorageAggregatedEvents, CloudKeyVaultEvents, CloudProcessEvents, CloudPolicyEnforcementEvents | AccountUpn, VaultName, storage account, operations count, anonymous access | Confirm connector coverage |
+| AI agents, MCP servers, and Copilot | AgentsInfo, CloudAppEvents, DeviceNetworkEvents | AgentId, McpServers, ToolsAuthenticationType, Permissions, LifecycleStatus; network to MCP endpoints | benscha AI agent and MCP inventory queries |
+| Software inventory and change | DeviceTvmSoftwareInventory, DeviceRegistryEvents, DeviceProcessEvents | SoftwareName, SoftwareVendor, SoftwareVersion, EndOfSupportDate; Uninstall key writes; msiexec and winget | Patterns D and E |
+| Vulnerability and EOL prioritization | DeviceTvmSoftwareVulnerabilities, DeviceTvmSoftwareVulnerabilitiesKB, DeviceTvmSoftwareInventory | CveId, VulnerabilitySeverityLevel, IsExploitAvailable, CvssScore, EndOfSupportDate | Join on CveId and device |
+| Browser extension risk | DeviceTvmBrowserExtensions, DeviceTvmBrowserExtensionsKB | ExtensionName, ExtensionRisk, ExtensionVendor, IsActivated; join KB on BrowserName and ExtensionId for PermissionName and PermissionRisk | Identify high-permission extensions |
+| Exposure and privileged role review | ExposureGraphNodes, ExposureGraphEdges, IdentityInfo | NodeLabel, NodeName, Categories, NodeProperties; EdgeLabel; CriticalityLevel | benscha and cyb3rmik3 exposure queries |
+| Containment verification | DeviceInfo, DeviceEvents, CloudAppEvents | MitigationStatus, SensorHealthState, IsolateDevice, ReleaseFromIsolation | Confirm isolation before password reset |
+| Password and session reset verification | IdentityDirectoryEvents, AADSignInEventsBeta, CloudAppEvents | UserPasswordChanged, UserPasswordReset, SessionId, ErrorCode, sign-in after reset | Check for token reuse after reset |
+| Detection handoff and tuning | Single-table queries from this library | Timestamp, ReportId, DeviceId, threshold filters, lookback; 7-day test before response actions | Follow the repo authoring standard |
+
+## 8. Verified probe notes
 
 Run these per tenant before adding new ActionType filters. Keep the window at 30 days to match normal retention.
 
@@ -387,3 +711,46 @@ DeviceRegistryEvents
 ```
 
 Probe results should be recorded with the query window, table name, and tenant date. Add newly confirmed ActionType values to this brief only after they are observed in a returned row or in a fetched source.
+
+CloudAppEvents and Exchange BEC action probe:
+
+```kql
+CloudAppEvents
+| where Timestamp > ago(30d)
+| where ActionType in ("New-InboxRule", "Set-InboxRule", "Enable-InboxRule", "Set-Mailbox", "Set-TransportRule", "New-TransportRule", "UpdateInboxRules", "Add application.", "Update application.", "Consent to application.", "ElevateAccess Microsoft.Authorization")
+| summarize Events = count(), Accounts = dcount(AccountObjectId), LastSeen = max(Timestamp) by ActionType, Application
+| order by Events desc
+```
+
+IdentityDirectoryEvents and identity logon probe:
+
+```kql
+IdentityDirectoryEvents
+| where Timestamp > ago(30d)
+| summarize Events = count(), Accounts = dcount(AccountObjectId), LastSeen = max(Timestamp) by ActionType
+| order by Events asc
+
+IdentityLogonEvents
+| where Timestamp > ago(30d)
+| summarize Events = count(), Accounts = dcount(AccountObjectId) by ActionType, LogonType, Application
+| order by Events desc
+```
+
+Network inspection event probe:
+
+```kql
+DeviceNetworkEvents
+| where Timestamp > ago(30d)
+| where ActionType in ("DnsConnectionInspected", "HttpConnectionInspected", "SslConnectionInspected")
+| summarize Events = count(), Devices = dcount(DeviceId), LastSeen = max(Timestamp) by ActionType
+| order by Events asc
+```
+
+Risk column probe for sign-in tables:
+
+```kql
+AADSignInEventsBeta
+| where Timestamp > ago(7d)
+| take 5
+| project Timestamp, AccountUpn, ErrorCode, RiskLevelAggregated, RiskState, RiskDetails, SessionId, UserAgent, IPAddress
+```

@@ -26,10 +26,12 @@ SCHEMA_PATH = ROOT / "schema" / "xdr_tables.json"
 KQL_DIR = ROOT / "kql"
 
 QUERY_RE = re.compile(r"^// Query (\d+)\.(\d+)(?: \[Tier (\d+)\])?:\s*(.+?)\s*$")
+SECTION_RE = re.compile(r"^// SECTION (\d+):\s*(.+?)\s*$")
 META_RE = {
     "classification": re.compile(r"^// Classification:\s*(.+?)\s*$"),
     "catches": re.compile(r"^// What it catches:\s*(.+?)\s*$"),
     "mitre": re.compile(r"^// MITRE ATT&CK:\s*(.+?)\s*$"),
+    "tuning": re.compile(r"^// Tuning:\s*(.+?)\s*$"),
 }
 TABLE_PREFIX_RE = re.compile(
     r"\b(Device[A-Za-z0-9]+|Email[A-Za-z0-9]+|Identity[A-Za-z0-9]+|Cloud[A-Za-z0-9]+|"
@@ -80,6 +82,9 @@ class Query:
     classification: str = ""
     catches: str = ""
     mitre: str = ""
+    tuning: str = ""
+    section: str = ""
+    inline_comments: int = 0
     text: str = ""
     line: int = 0
     issues: list[Issue] = field(default_factory=list)
@@ -100,6 +105,13 @@ def load_schema(path: Path) -> dict[str, set[str]]:
 def parse_file(path: Path, schema: dict[str, set[str]]) -> tuple[list[Query], list[Issue]]:
     issues: list[Issue] = []
     raw_lines = path.read_text(encoding="utf-8").splitlines()
+    section_by_line: dict[int, str] = {}
+    current_section = ""
+    for lineno, line in enumerate(raw_lines, start=1):
+        sm = SECTION_RE.match(line)
+        if sm:
+            current_section = f"{sm.group(1)}. {sm.group(2).strip()}"
+        section_by_line[lineno] = current_section
     blocks: list[tuple[int, list[str]]] = []
     current: list[str] | None = None
     current_start = 0
@@ -125,10 +137,26 @@ def parse_file(path: Path, schema: dict[str, set[str]]) -> tuple[list[Query], li
             query_id=f"{file_part}.{sub}",
             tier=int(tier_s) if tier_s else None,
             title=title.strip(),
+            section=section_by_line.get(start, ""),
             line=start,
         )
         if int(file_part) != file_num:
             q.issues.append(Issue(path.name, q.query_id, "ERROR", "ID_PREFIX", f"file number {file_num} does not match query prefix {file_part}"))
+        if not q.section:
+            q.issues.append(Issue(path.name, q.query_id, "ERROR", "NO_SECTION", "Query is not under a // SECTION heading"))
+
+        seen_code = False
+        inline_comments = 0
+        for line in lines:
+            stripped_line = line.strip()
+            if not stripped_line:
+                continue
+            if stripped_line.startswith("//"):
+                if seen_code:
+                    inline_comments += 1
+            else:
+                seen_code = True
+        q.inline_comments = inline_comments
 
         # Metadata lines until first non-comment code line.
         meta_lines: list[str] = []
@@ -151,6 +179,9 @@ def parse_file(path: Path, schema: dict[str, set[str]]) -> tuple[list[Query], li
             c = META_RE["mitre"].match(line)
             if c:
                 q.mitre = c.group(1).strip()
+            c = META_RE["tuning"].match(line)
+            if c:
+                q.tuning = c.group(1).strip()
 
         if q.tier not in (1, 2, 3, 4):
             q.issues.append(Issue(path.name, q.query_id, "ERROR", "TIER", "Tier must be 1, 2, 3, or 4"))
@@ -160,6 +191,8 @@ def parse_file(path: Path, schema: dict[str, set[str]]) -> tuple[list[Query], li
             q.issues.append(Issue(path.name, q.query_id, "ERROR", "CATCHES", "Missing 'What it catches' line"))
         if not q.mitre:
             q.issues.append(Issue(path.name, q.query_id, "ERROR", "MITRE", "Missing 'MITRE ATT&CK' line"))
+        if not q.tuning:
+            q.issues.append(Issue(path.name, q.query_id, "ERROR", "TUNING", "Missing 'Tuning' line"))
 
         # Query text is code lines after metadata, excluding comments and blank lines.
         code_lines = []
@@ -178,9 +211,103 @@ def parse_file(path: Path, schema: dict[str, set[str]]) -> tuple[list[Query], li
         q.issues.extend(check_hygiene(path.name, q))
         q.issues.extend(check_tables(path.name, q, schema))
         q.issues.extend(check_classification(path.name, q, schema))
+        is_complex = (
+            q.tier in (3, 4)
+            or bool(re.search(r"\b(join|union|materialize)\b", q.text))
+            or len(re.findall(r"^\s*let\s+[A-Za-z_]\w*\s*=", q.text, re.M)) > 1
+            or len(q.text.splitlines()) >= 35
+        )
+        if is_complex and q.inline_comments < 2:
+            q.issues.append(Issue(path.name, q.query_id, "ERROR", "COMMENTS", f"Complex query requires at least two inline comments (found {q.inline_comments})"))
         issues.extend(q.issues)
         queries.append(q)
+    issues.extend(check_file_banner(path, raw_lines, queries))
     return queries, issues
+
+
+def check_file_banner(path: Path, raw_lines: list[str], queries: list[Query]) -> list[Issue]:
+    issues: list[Issue] = []
+    text = "\n".join(raw_lines)
+
+    def require(pattern: str, code: str, message: str) -> re.Match[str] | None:
+        m = re.search(pattern, text, re.M)
+        if not m:
+            issues.append(Issue(path.name, None, "ERROR", code, message))
+        return m
+
+    first_nonempty = next((line for line in raw_lines if line.strip()), "")
+    if not first_nonempty.startswith("// ==="):
+        issues.append(Issue(path.name, None, "ERROR", "BANNER_START", "File must start with a // === banner"))
+
+    m = require(r"^// File:\s*(.+?)\s*$", "BANNER_FILE", "Missing // File: line in file banner")
+    if m and m.group(1).strip() != path.name:
+        issues.append(Issue(path.name, None, "ERROR", "BANNER_FILE_NAME", f"File banner names {m.group(1).strip()} but file is {path.name}"))
+    require(r"^// Domain:\s*\S", "BANNER_DOMAIN", "Missing // Domain: line in file banner")
+    require(r"^// Purpose:\s*\S", "BANNER_PURPOSE", "Missing // Purpose: line in file banner")
+    require(r"^// Coverage:\s*\S", "BANNER_COVERAGE", "Missing // Coverage: line in file banner")
+    require(r"^// Tables:\s*\S", "BANNER_TABLES", "Missing // Tables: line in file banner")
+    require(r"^// Design rules:", "BANNER_DESIGN", "Missing // Design rules: block in file banner")
+    require(r"^// Sections:", "BANNER_SECTIONS", "Missing // Sections: list in file banner")
+
+    actual_cd = sum(1 for q in queries if q.classification == "CustomDetection-Ready")
+    actual_hunt = sum(1 for q in queries if q.classification == "Hunting-Only")
+    m = re.search(r"^// Classification summary:\s*(\d+)\s+CustomDetection-Ready,\s*(\d+)\s+Hunting-Only\.?\s*$", text, re.M)
+    if not m:
+        issues.append(Issue(path.name, None, "ERROR", "BANNER_CLASS", "Missing or malformed // Classification summary: <n> CustomDetection-Ready, <n> Hunting-Only."))
+    elif (int(m.group(1)), int(m.group(2))) != (actual_cd, actual_hunt):
+        issues.append(Issue(path.name, None, "ERROR", "BANNER_CLASS_COUNT", f"Classification summary says {m.group(1)}/{m.group(2)}, actual is {actual_cd}/{actual_hunt}"))
+
+    actual_tiers = {t: sum(1 for q in queries if q.tier == t) for t in (1, 2, 3, 4)}
+    m = re.search(r"^// Tier summary:\s*T1=(\d+),\s*T2=(\d+),\s*T3=(\d+),\s*T4=(\d+)\.?\s*$", text, re.M)
+    if not m:
+        issues.append(Issue(path.name, None, "ERROR", "BANNER_TIER", "Missing or malformed // Tier summary: T1=n, T2=n, T3=n, T4=n."))
+    elif tuple(int(x) for x in m.groups()) != tuple(actual_tiers[t] for t in (1, 2, 3, 4)):
+        issues.append(Issue(path.name, None, "ERROR", "BANNER_TIER_COUNT", "Tier summary does not match the file's query tiers"))
+
+    sections: list[tuple[int, int, str]] = []
+    for idx, line in enumerate(raw_lines):
+        sm = SECTION_RE.match(line)
+        if sm:
+            sections.append((int(sm.group(1)), idx, sm.group(2).strip()))
+    if len(sections) < 2:
+        issues.append(Issue(path.name, None, "ERROR", "SECTION_COUNT", f"File needs at least two // SECTION headings (found {len(sections)})"))
+    for expected, (num, idx, title) in enumerate(sections, start=1):
+        if num != expected:
+            issues.append(Issue(path.name, None, "ERROR", "SECTION_SEQ", f"Section numbers must start at 1 and be contiguous; found SECTION {num} where {expected} was expected"))
+        window = "\n".join(raw_lines[idx + 1: idx + 5])
+        covers_match = re.search(r"^// Covers:\s*(.+?)\s*$", window, re.M)
+        focus_match = re.search(r"^// Focus:\s*\S", window, re.M)
+        if not covers_match:
+            issues.append(Issue(path.name, None, "ERROR", "SECTION_COVERS", f"SECTION {num} ({title}) is missing // Covers:"))
+        if not focus_match:
+            issues.append(Issue(path.name, None, "ERROR", "SECTION_FOCUS", f"SECTION {num} ({title}) is missing // Focus:"))
+        if covers_match:
+            end_line = sections[expected][1] + 1 if expected < len(sections) else len(raw_lines) + 1
+            actual_ids = [q.query_id for q in queries if idx + 1 < q.line < end_line]
+            listed_ids = [item.strip() for item in covers_match.group(1).split(",") if item.strip()]
+            if set(actual_ids) != set(listed_ids):
+                issues.append(Issue(path.name, None, "ERROR", "SECTION_COVERS_MISMATCH", f"SECTION {num} Covers {', '.join(listed_ids)} but section contains {', '.join(actual_ids)}"))
+
+    banner_titles: list[tuple[int, str]] = []
+    in_banner_sections = False
+    for line in raw_lines:
+        if line.startswith("// Sections:"):
+            in_banner_sections = True
+            continue
+        if in_banner_sections:
+            if line.strip().startswith("// ==="):
+                break
+            match = re.match(r"^//\s+(\d+)\.\s+(.+?)\s*$", line)
+            if match:
+                banner_titles.append((int(match.group(1)), match.group(2)))
+            elif line.startswith("//") and not line.strip() == "//":
+                continue
+            elif not line.startswith("//"):
+                break
+    actual_titles = [(num, title) for num, _, title in sections]
+    if banner_titles != actual_titles:
+        issues.append(Issue(path.name, None, "ERROR", "BANNER_SECTION_LIST", f"Banner Sections list does not match // SECTION headings: banner={banner_titles} actual={actual_titles}"))
+    return issues
 
 
 def clean_for_balance(text: str) -> str:
@@ -253,16 +380,18 @@ def check_hygiene(path: str, q: Query) -> list[Issue]:
         issues.append(Issue(path, q.query_id, "ERROR", "TRAILING_COMMA", "Trailing comma before ')' is invalid in KQL"))
     if re.search(r"\|\s*$", t):
         issues.append(Issue(path, q.query_id, "ERROR", "TRAILING_PIPE", "Query ends with a dangling pipe"))
-    if "—" in t or "–" in t:
+    if "\u2014" in t or "\u2013" in t:
         issues.append(Issue(path, q.query_id, "WARN", "NON_ASCII_DASH", "Use ASCII hyphen, not an em or en dash"))
     if "Timestamp" not in t:
         issues.append(Issue(path, q.query_id, "ERROR", "NO_TIMESTAMP", "Query has no Timestamp reference"))
-    if not re.search(r"\b(ago|datetime)\s*\(", t) and "StartTime" not in t:
-        issues.append(Issue(path, q.query_id, "ERROR", "NO_TIME_FILTER", "Query has no ago(), datetime(), or StartTime time filter"))
-    if re.search(r"\b(materialize|externaldata|evaluate)\b", t):
-        issues.append(Issue(path, q.query_id, "WARN", "ADVANCED_OP", "Uses a non-basic operator; verify Defender XDR support"))
-    if re.search(r"DeviceCustomScriptEvents|SecurityAlert\b|SecurityEvent\b|SigninLogs\b|OfficeActivity\b", t):
+    if not re.search(r"\b(ago|datetime)\s*\(", t):
+        issues.append(Issue(path, q.query_id, "ERROR", "NO_TIME_FILTER", "Query has no ago() or datetime() time filter"))
+    if re.search(r"\bDeviceCustomScriptEvents|SecurityAlert\b|SecurityEvent\b|SigninLogs\b|OfficeActivity\b", t):
         issues.append(Issue(path, q.query_id, "ERROR", "SENTINEL_TABLE", "Sentinel-only table detected; stay in Defender XDR schema"))
+    if re.search(r"(?m)^\s*let\s+[A-Za-z_]\w*\s*=", t):
+        issues.append(Issue(path, q.query_id, "ERROR", "LET_DISALLOWED", "Query uses let declarations; inline time windows, literals, and subqueries"))
+    if re.search(r"\b(externaldata|materialize|evaluate)\s*\(", t):
+        issues.append(Issue(path, q.query_id, "WARN", "ADVANCED_OP", "Uses a non-basic operator; verify Defender XDR support"))
     if re.search(r"\b(has|has_any)\s*\(\s*@?\"[^\"]*[\\/:.]", t):
         issues.append(Issue(path, q.query_id, "WARN", "HAS_PUNCTUATION", "has/has_any on a path or punctuation token can miss; use contains/in~"))
     return issues

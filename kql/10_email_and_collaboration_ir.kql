@@ -1,19 +1,33 @@
 // ============================================================================
+// Microsoft Defender XDR IR KQL Runbook
 // File: 10_email_and_collaboration_ir.kql
-// Domain: Email and collaboration (Exchange Online, Teams)
-// Purpose: Phishing, BEC, mailbox rule, Teams, and click incident response
-//          hunts for Microsoft Defender XDR Advanced Hunting.
+// Domain: Email and collaboration (Exchange Online and Teams)
+// Purpose: Phishing, BEC, mailbox rule, Teams, and URL click incident response hunts for Microsoft Defender XDR Advanced Hunting.
+// Coverage: Malicious attachments, suspicious URLs and clicks, phishing verdicts and post-delivery actions, first-contact senders, BEC forwarding and inbox rules, compromised account send bursts, internal mass email, Teams URL threats and remediation, sender prevalence, and email-to-endpoint correlation.
+// Tables: CloudAppEvents, DeviceFileEvents, DeviceNetworkEvents, DeviceProcessEvents, EmailAttachmentInfo, EmailEvents, EmailPostDeliveryEvents, EmailUrlInfo, MessageEvents, MessagePostDeliveryEvents, MessageUrlInfo, UrlClickEvents
 // Design rules:
-//   - Defender XDR Advanced Hunting tables only, per schema/xdr_tables.json.
-//   - Every query filters on Timestamp with ago() or a StartTime variable.
-//   - One query per block, two blank lines between blocks.
-//   - No containment actions, automatic response logic, or Sentinel tables.
-//   - Message bodies are not exposed; message recipients are only visible as
-//     RecipientDetails and are not treated as parsed address lists.
-// Classification summary:
-//   CustomDetection-Ready: 11
-//   Hunting-Only: 6
-// Tier summary: T1=1, T2=11, T3=4, T4=1
+//   - Defender XDR Advanced Hunting tables only (schema/xdr_tables.json).
+//   - Every query filters Timestamp first with ago() or datetime().
+//   - One standalone query per block; two blank lines between queries.
+//   - Complex queries carry inline comments explaining stages and thresholds.
+//   - No containment actions or automatic response logic.
+//   - Message bodies are not exposed; RecipientDetails is not parsed as an address list.
+// Classification summary: 11 CustomDetection-Ready, 6 Hunting-Only.
+// Tier summary: T1=1, T2=11, T3=4, T4=1.
+// Sections:
+//   1. Email attachment and URL threat detection
+//   2. Phishing remediation, sender anomalies, and BEC patterns
+//   3. Compromised account sending and internal mass email
+//   4. Teams message URL threats and message context
+//   5. URL click, sender prevalence, and endpoint correlation
+//   6. Teams message remediation actions
+// ============================================================================
+
+
+// ============================================================================
+// SECTION 1: Email attachment and URL threat detection
+// Covers: 10.1, 10.2, 10.3, 10.4
+// Focus: Identify malicious attachment types, attachment hashes, email URLs, and user clicks with threat verdicts.
 // ============================================================================
 
 
@@ -69,27 +83,38 @@ UrlClickEvents
 | order by Clicks desc
 
 
+// ============================================================================
+// SECTION 2: Phishing remediation, sender anomalies, and BEC patterns
+// Covers: 10.5, 10.6, 10.7, 10.8, 10.9
+// Focus: Correlate phishing verdicts with remediation and clicks, then surface first-contact, domain-mismatch, reply or forward, and mailbox rule anomalies.
+// ============================================================================
+
+
 // Query 10.5 [Tier 3]: Phishing verdict with post-delivery actions and URL clicks
 // Classification: Hunting-Only
 // What it catches: Inbound phishing emails joined to remediation actions and user click records.
 // MITRE ATT&CK: T1566.002, T1078
 // Tuning: Correlate the same NetworkMessageId; clicks without a message ID may come from other workloads.
 // ----------------------------------------------------------------------------
-let StartTime = ago(7d);
-let phish = EmailEvents
-    | where Timestamp >= StartTime
-    | where EmailDirection =~ "Inbound"
-    | where ThreatTypes has "Phish" or ThreatNames has "Phish"
-    | project MailTime = Timestamp, NetworkMessageId, InternetMessageId, SenderFromAddress, SenderFromDomain, SenderIPv4, RecipientEmailAddress, Subject, DeliveryAction, DeliveryLocation, ThreatTypes, ThreatNames, ConfidenceLevel, AuthenticationDetails, IsFirstContact, ReportId;
-let actions = EmailPostDeliveryEvents
-    | where Timestamp >= StartTime
-    | project NetworkMessageId, PostDeliveryTime = Timestamp, Action, ActionType, ActionTrigger, ActionResult, PostDeliveryLocation = DeliveryLocation, ApproverUpn, PostReportId = ReportId;
-let clicks = UrlClickEvents
-    | where Timestamp >= StartTime
-    | project NetworkMessageId, ClickTime = Timestamp, ClickUrl = Url, AccountUpn, ClickIP = IPAddress, ClickAction = ActionType, IsClickedThrough, ClickThreatTypes = ThreatTypes, Workload, ClickReportId = ReportId;
-phish
-| join kind=leftouter actions on NetworkMessageId
-| join kind=leftouter clicks on NetworkMessageId
+// Anchor the join on inbound mail with a phishing verdict, keeping message identity for later pivots.
+EmailEvents
+| where Timestamp >= ago(7d)
+| where EmailDirection =~ "Inbound"
+| where ThreatTypes has "Phish" or ThreatNames has "Phish"
+| project MailTime = Timestamp, NetworkMessageId, InternetMessageId, SenderFromAddress, SenderFromDomain, SenderIPv4, RecipientEmailAddress, Subject, DeliveryAction, DeliveryLocation, ThreatTypes, ThreatNames, ConfidenceLevel, AuthenticationDetails, IsFirstContact, ReportId
+// Left joins preserve flagged mail with no recorded remediation or click, which is still triage-relevant.
+| join kind=leftouter (
+    EmailPostDeliveryEvents
+    | where Timestamp >= ago(7d)
+    // Keep post-delivery remediation in an inline subquery so every action retains the same NetworkMessageId.
+    | project NetworkMessageId, PostDeliveryTime = Timestamp, Action, ActionType, ActionTrigger, ActionResult, PostDeliveryLocation = DeliveryLocation, ApproverUpn, PostReportId = ReportId
+) on NetworkMessageId
+| join kind=leftouter (
+    UrlClickEvents
+    | where Timestamp >= ago(7d)
+    // Project Safe Links clicks in an inline subquery; the message join later shows users who clicked a flagged message.
+    | project NetworkMessageId, ClickTime = Timestamp, ClickUrl = Url, AccountUpn, ClickIP = IPAddress, ClickAction = ActionType, IsClickedThrough, ClickThreatTypes = ThreatTypes, Workload, ClickReportId = ReportId
+) on NetworkMessageId
 | project MailTime, PostDeliveryTime, ClickTime, NetworkMessageId, InternetMessageId, SenderFromAddress, SenderFromDomain, SenderIPv4, RecipientEmailAddress, Subject, DeliveryAction, DeliveryLocation, ThreatTypes, ThreatNames, ConfidenceLevel, AuthenticationDetails, IsFirstContact, Action, ActionType, ActionTrigger, ActionResult, PostDeliveryLocation, ApproverUpn, ClickUrl, AccountUpn, ClickIP, ClickAction, IsClickedThrough, ClickThreatTypes, Workload
 | order by MailTime desc
 
@@ -145,9 +170,16 @@ EmailEvents
 // ----------------------------------------------------------------------------
 CloudAppEvents
 | where Timestamp >= ago(30d)
-| where ActionType contains "InboxRule" or ActivityType contains "InboxRule" or ActionType contains "TransportRule" or (ActionType contains "Mailbox" and (RawEventData contains "ForwardTo" or RawEventData contains "ForwardAsAttachmentTo" or RawEventData contains "RedirectTo" or RawEventData contains "DeliverToMailboxAndForward"))
+| where ActionType contains "InboxRule" or ActivityType contains "InboxRule" or ActionType contains "TransportRule" or (ActionType contains "Mailbox" and (tostring(RawEventData) contains "ForwardTo" or tostring(RawEventData) contains "ForwardAsAttachmentTo" or tostring(RawEventData) contains "RedirectTo" or tostring(RawEventData) contains "DeliverToMailboxAndForward"))
 | project Timestamp, ActionType, ActivityType, AccountObjectId, AccountDisplayName, IPAddress, CountryCode, ObjectName, ObjectType, RawEventData, ReportId
 | order by Timestamp desc
+
+
+// ============================================================================
+// SECTION 3: Compromised account sending and internal mass email
+// Covers: 10.10, 10.11
+// Focus: Detect outbound send bursts and delivered mail that reaches unusually many internal recipients.
+// ============================================================================
 
 
 // Query 10.10 [Tier 2]: Compromised account outbound send burst
@@ -180,6 +212,13 @@ EmailEvents
 | order by Recipients desc
 
 
+// ============================================================================
+// SECTION 4: Teams message URL threats and message context
+// Covers: 10.12, 10.13
+// Focus: Find Teams messages carrying threat URLs and enrich them with sender, thread, and remediation context.
+// ============================================================================
+
+
 // Query 10.12 [Tier 2]: Teams message URLs with a threat verdict
 // Classification: CustomDetection-Ready
 // What it catches: URLs shared in Teams messages that carry a phishing or malware verdict.
@@ -199,22 +238,33 @@ MessageUrlInfo
 // MITRE ATT&CK: T1566.002, T1204.001
 // Tuning: MessageEvents recipient data is an array; inspect RecipientDetails instead of parsing individual rows.
 // ----------------------------------------------------------------------------
-let StartTime = ago(7d);
-let badUrls = MessageUrlInfo
-    | where Timestamp >= StartTime
-    | where isnotempty(ThreatTypes)
-    | project TeamsMessageId, Url, UrlDomain, UrlThreatTypes = ThreatTypes, UrlSeen = Timestamp;
-let messages = MessageEvents
-    | where Timestamp >= StartTime
-    | project TeamsMessageId, MessageTime = Timestamp, SenderEmailAddress, SenderDisplayName, SenderType, GroupName, ThreadId, IsExternalThread, MessageSubject, DeliveryAction, DeliveryLocation, MessageThreatTypes = ThreatTypes, RecipientDetails, ReportId;
-let remediation = MessagePostDeliveryEvents
-    | where Timestamp >= StartTime
-    | project TeamsMessageId, ActionTime = Timestamp, Action, ActionType, ActionTrigger, ActionResult, LatestDeliveryLocation, RemediationThreatTypes = ThreatTypes, RemediationReportId = ReportId;
-badUrls
-| join kind=inner messages on TeamsMessageId
-| join kind=leftouter remediation on TeamsMessageId
+// Start from Teams URLs that carry a threat verdict, because the URL verdict is the reliable anchor.
+MessageUrlInfo
+| where Timestamp >= ago(7d)
+| where isnotempty(ThreatTypes)
+| project TeamsMessageId, Url, UrlDomain, UrlThreatTypes = ThreatTypes, UrlSeen = Timestamp
+// Join on TeamsMessageId and retain only flagged URLs that resolve to a message record.
+| join kind=inner (
+    MessageEvents
+    | where Timestamp >= ago(7d)
+    // Enrich each flagged URL with sender, team, thread, and external-thread context from the message event.
+    | project TeamsMessageId, MessageTime = Timestamp, SenderEmailAddress, SenderDisplayName, SenderType, GroupName, ThreadId, IsExternalThread, MessageSubject, DeliveryAction, DeliveryLocation, MessageThreatTypes = ThreatTypes, RecipientDetails, ReportId
+) on TeamsMessageId
+| join kind=leftouter (
+    MessagePostDeliveryEvents
+    | where Timestamp >= ago(7d)
+    // Keep remediation in an inline subquery so messages without a recorded action can be preserved with a left join.
+    | project TeamsMessageId, ActionTime = Timestamp, Action, ActionType, ActionTrigger, ActionResult, LatestDeliveryLocation, RemediationThreatTypes = ThreatTypes, RemediationReportId = ReportId
+) on TeamsMessageId
 | project UrlSeen, MessageTime, ActionTime, TeamsMessageId, TeamOrGroup = GroupName, ThreadId, SenderEmailAddress, SenderDisplayName, SenderType, IsExternalThread, MessageSubject, Url, UrlDomain, UrlThreatTypes, MessageThreatTypes, DeliveryAction, DeliveryLocation, Action, ActionType, ActionTrigger, ActionResult, LatestDeliveryLocation
 | order by MessageTime desc
+
+
+// ============================================================================
+// SECTION 5: URL click, sender prevalence, and endpoint correlation
+// Covers: 10.14, 10.15, 10.16
+// Focus: Tie URL clicks and attachment hashes to endpoint activity and flag sender domains or IPs with low thirty-day prevalence.
+// ============================================================================
 
 
 // Query 10.14 [Tier 4]: Threat URL click followed by matching host traffic and suspicious endpoint process
@@ -223,28 +273,34 @@ badUrls
 // MITRE ATT&CK: T1566.002, T1204.001, T1204.002
 // Tuning: Defender does not log form-field credential entry; use host traffic and post-click process activity as the endpoint signal.
 // ----------------------------------------------------------------------------
-let StartTime = ago(2d);
-let clicks = UrlClickEvents
-    | where Timestamp >= StartTime
-    | where isnotempty(ThreatTypes) or IsClickedThrough == true
-    | extend ClickHost = tolower(tostring(parse_url(Url).Host))
-    | where isnotempty(ClickHost)
-    | project ClickTime = Timestamp, ClickHost, ClickUrl = Url, AccountUpn, ClickIP = IPAddress, ClickAction = ActionType, ClickThreatTypes = ThreatTypes, NetworkMessageId, Workload, ClickReportId = ReportId;
-let net = DeviceNetworkEvents
-    | where Timestamp >= StartTime
+// Normalize the clicked URL to a host so it can be matched against endpoint network destinations.
+UrlClickEvents
+| where Timestamp >= ago(2d)
+| where isnotempty(ThreatTypes) or IsClickedThrough == true
+| extend ClickHost = tolower(tostring(parse_url(Url).Host))
+| where isnotempty(ClickHost)
+| project ClickTime = Timestamp, ClickHost, ClickUrl = Url, AccountUpn, ClickIP = IPAddress, ClickAction = ActionType, ClickThreatTypes = ThreatTypes, NetworkMessageId, Workload, ClickReportId = ReportId
+// Match host and account first, then require an endpoint callback within 30 minutes of the click.
+| join kind=inner (
+    DeviceNetworkEvents
+    | where Timestamp >= ago(2d)
+    // Parse RemoteUrl and fall back to the raw value when the event contains only a host name.
     | extend ParsedHost = tolower(tostring(parse_url(RemoteUrl).Host))
     | extend NetHost = iff(isempty(ParsedHost), tolower(RemoteUrl), ParsedHost)
     | where isnotempty(NetHost)
-    | project NetTime = Timestamp, DeviceId, DeviceName, NetAccountUpn = InitiatingProcessAccountUpn, NetHost, NetRemoteIP = RemoteIP, NetRemotePort = RemotePort, NetRemoteUrl = RemoteUrl, NetAction = ActionType, NetProcess = InitiatingProcessFileName, NetCommandLine = InitiatingProcessCommandLine, NetReportId = ReportId;
-let procs = DeviceProcessEvents
-    | where Timestamp >= StartTime
-    | project ProcTime = Timestamp, DeviceId, ProcAccountUpn = AccountUpn, ProcFileName = FileName, ProcCommandLine = ProcessCommandLine, ProcParent = InitiatingProcessFileName, ProcParentCommandLine = InitiatingProcessCommandLine, ProcReportId = ReportId;
-clicks
-| join kind=inner net on $left.ClickHost == $right.NetHost and $left.AccountUpn == $right.NetAccountUpn
+    | project NetTime = Timestamp, DeviceId, DeviceName, NetAccountUpn = InitiatingProcessAccountUpn, NetHost, NetRemoteIP = RemoteIP, NetRemotePort = RemotePort, NetRemoteUrl = RemoteUrl, NetAction = ActionType, NetProcess = InitiatingProcessFileName, NetCommandLine = InitiatingProcessCommandLine, NetReportId = ReportId
+) on $left.ClickHost == $right.NetHost and $left.AccountUpn == $right.NetAccountUpn
 | where NetTime >= ClickTime and NetTime <= ClickTime + 30m
 | project ClickTime, ClickHost, ClickUrl, AccountUpn, ClickIP, ClickAction, ClickThreatTypes, NetworkMessageId, Workload, ClickReportId, NetTime, DeviceId, DeviceName, NetAccountUpn, NetHost, NetRemoteIP, NetRemotePort, NetRemoteUrl, NetAction, NetProcess, NetCommandLine, NetReportId
-| join kind=inner procs on $left.DeviceId == $right.DeviceId and $left.AccountUpn == $right.ProcAccountUpn
+// Add suspicious browser or Office child processes on the same device and account within the same 30-minute window.
+| join kind=inner (
+    DeviceProcessEvents
+    | where Timestamp >= ago(2d)
+    // Project process context for the account and device, then bound it to the post-click window below.
+    | project ProcTime = Timestamp, DeviceId, ProcAccountUpn = AccountUpn, ProcFileName = FileName, ProcCommandLine = ProcessCommandLine, ProcParent = InitiatingProcessFileName, ProcParentCommandLine = InitiatingProcessCommandLine, ProcReportId = ReportId
+) on $left.DeviceId == $right.DeviceId and $left.AccountUpn == $right.ProcAccountUpn
 | where ProcTime >= ClickTime and ProcTime <= ClickTime + 30m
+// Restrict to execution patterns that commonly follow a malicious document or browser exploit.
 | where ProcParent in~ ("msedge.exe", "chrome.exe", "firefox.exe", "iexplore.exe", "outlook.exe", "teams.exe") or ProcFileName in~ ("cmd.exe", "powershell.exe", "pwsh.exe", "mshta.exe", "wscript.exe", "cscript.exe", "rundll32.exe", "regsvr32.exe", "certutil.exe", "bitsadmin.exe")
 | project ClickTime, ClickHost, ClickUrl, AccountUpn, ClickIP, ClickThreatTypes, Workload, NetTime, DeviceName, NetRemoteIP, NetRemotePort, NetRemoteUrl, NetAction, NetProcess, NetCommandLine, ProcTime, ProcFileName, ProcCommandLine, ProcParent, ProcParentCommandLine
 | order by ClickTime desc
@@ -256,21 +312,28 @@ clicks
 // MITRE ATT&CK: T1585.002, T1583.001
 // Tuning: Adjust the low-volume threshold for tenant size and invalidate known bulk senders.
 // ----------------------------------------------------------------------------
-let StartTime = ago(30d);
-let domainStats = EmailEvents
-    | where Timestamp >= StartTime
-    | where EmailDirection =~ "Inbound"
-    | summarize DomainMessages = count(), DomainRecipients = dcount(RecipientEmailAddress), DomainSenders = dcount(SenderFromAddress), DomainFirstSeen = min(Timestamp), DomainLastSeen = max(Timestamp) by SenderFromDomain;
-let ipStats = EmailEvents
-    | where Timestamp >= StartTime
-    | where EmailDirection =~ "Inbound"
-    | summarize IPMessages = count(), IPDomains = dcount(SenderFromDomain) by SenderIPv4;
+// Build a 30-day baseline of sender-domain volume and recipient reach before filtering individual mail.
 EmailEvents
-| where Timestamp >= StartTime
+| where Timestamp >= ago(30d)
 | where EmailDirection =~ "Inbound"
-| join kind=inner domainStats on SenderFromDomain
-| join kind=inner ipStats on SenderIPv4
+// Join both inline baselines back to inbound mail, then keep only domains or IPs with ten or fewer messages.
+| join kind=inner (
+    EmailEvents
+    | where Timestamp >= ago(30d)
+    | where EmailDirection =~ "Inbound"
+    // Build a 30-day inline baseline of sender-domain volume and recipient reach for the join.
+    | summarize DomainMessages = count(), DomainRecipients = dcount(RecipientEmailAddress), DomainSenders = dcount(SenderFromAddress), DomainFirstSeen = min(Timestamp), DomainLastSeen = max(Timestamp) by SenderFromDomain
+) on SenderFromDomain
+| join kind=inner (
+    EmailEvents
+    | where Timestamp >= ago(30d)
+    | where EmailDirection =~ "Inbound"
+    // Build the matching inline baseline for sender IP addresses to catch low-volume egress sources.
+    | summarize IPMessages = count(), IPDomains = dcount(SenderFromDomain) by SenderIPv4
+) on SenderIPv4
+// Low volume on either dimension is the outlier signal; the threshold is tunable per tenant size.
 | where DomainMessages <= 10 or IPMessages <= 10
+// Carry baseline volumes into the sender summary so an analyst can judge how rare the source is.
 | summarize Messages = count(), Recipients = dcount(RecipientEmailAddress), ThreatTypes = make_set(ThreatTypes, 5), AuthDetails = make_set(AuthenticationDetails, 3), DomainVolume = max(DomainMessages), IPVolume = max(IPMessages), FirstSeen = min(Timestamp), LastSeen = max(Timestamp) by SenderFromAddress, SenderFromDomain, SenderIPv4
 | order by Messages desc
 
@@ -281,24 +344,36 @@ EmailEvents
 // MITRE ATT&CK: T1566.001, T1204.002
 // Tuning: Inner joins keep only hashes observed on endpoints; left join on processes shows file-only deliveries.
 // ----------------------------------------------------------------------------
-let StartTime = ago(7d);
-let attachments = EmailAttachmentInfo
-    | where Timestamp >= StartTime
+// Anchor on attachment hashes so endpoint observations can be tied back to the delivering message.
+EmailAttachmentInfo
+| where Timestamp >= ago(7d)
+| where isnotempty(SHA256)
+| project MailTime = Timestamp, NetworkMessageId, SenderFromAddress, RecipientEmailAddress, AttachmentFileName = FileName, FileExtension, SHA256, AttachmentThreatTypes = ThreatTypes, AttachmentThreatNames = ThreatNames
+// Inner join on SHA256: only hashes observed in email and on an endpoint survive.
+| join kind=inner (
+    DeviceFileEvents
+    | where Timestamp >= ago(7d)
     | where isnotempty(SHA256)
-    | project MailTime = Timestamp, NetworkMessageId, SenderFromAddress, RecipientEmailAddress, AttachmentFileName = FileName, FileExtension, SHA256, AttachmentThreatTypes = ThreatTypes, AttachmentThreatNames = ThreatNames;
-let files = DeviceFileEvents
-    | where Timestamp >= StartTime
+    // Project endpoint file events by hash to see whether the attachment content landed on a device.
+    | project FileTime = Timestamp, DeviceId, DeviceName, DroppedFileName = FileName, FolderPath, SHA256, FileAction = ActionType, FileInitiatingProcessFileName = InitiatingProcessFileName, FileInitiatingProcessCommandLine = InitiatingProcessCommandLine, FileInitiatingProcessAccountUpn = InitiatingProcessAccountUpn
+) on SHA256
+// Keep process correlation as a left join so file-only deliveries remain visible.
+// Match process execution on both hash and device to avoid cross-host false associations.
+| join kind=leftouter (
+    DeviceProcessEvents
+    | where Timestamp >= ago(7d)
     | where isnotempty(SHA256)
-    | project FileTime = Timestamp, DeviceId, DeviceName, DroppedFileName = FileName, FolderPath, SHA256, FileAction = ActionType, FileInitiatingProcessFileName = InitiatingProcessFileName, FileInitiatingProcessCommandLine = InitiatingProcessCommandLine, FileInitiatingProcessAccountUpn = InitiatingProcessAccountUpn;
-let procs = DeviceProcessEvents
-    | where Timestamp >= StartTime
-    | where isnotempty(SHA256)
-    | project ProcTime = Timestamp, DeviceId, ProcFileName = FileName, ProcFolderPath = FolderPath, SHA256, ProcCommandLine = ProcessCommandLine, ProcAccountUpn = AccountUpn, ProcInitiatingProcessFileName = InitiatingProcessFileName;
-attachments
-| join kind=inner files on SHA256
-| join kind=leftouter procs on $left.SHA256 == $right.SHA256 and $left.DeviceId == $right.DeviceId
+    | project ProcTime = Timestamp, DeviceId, ProcFileName = FileName, ProcFolderPath = FolderPath, SHA256, ProcCommandLine = ProcessCommandLine, ProcAccountUpn = AccountUpn, ProcInitiatingProcessFileName = InitiatingProcessFileName
+) on $left.SHA256 == $right.SHA256 and $left.DeviceId == $right.DeviceId
 | project MailTime, FileTime, ProcTime, ExecutionState = iff(isnull(ProcTime), "file-only", "process-executed"), NetworkMessageId, SenderFromAddress, RecipientEmailAddress, AttachmentFileName, FileExtension, SHA256, AttachmentThreatTypes, AttachmentThreatNames, DeviceId, DeviceName, DroppedFileName, FolderPath, FileAction, FileInitiatingProcessFileName, FileInitiatingProcessCommandLine, FileInitiatingProcessAccountUpn, ProcFileName, ProcFolderPath, ProcCommandLine, ProcAccountUpn, ProcInitiatingProcessFileName
 | order by MailTime desc, FileTime desc
+
+
+// ============================================================================
+// SECTION 6: Teams message remediation actions
+// Covers: 10.17
+// Focus: Review post-delivery remediation applied to Teams messages that carried a threat verdict.
+// ============================================================================
 
 
 // Query 10.17 [Tier 2]: Teams message post-delivery actions on threat messages

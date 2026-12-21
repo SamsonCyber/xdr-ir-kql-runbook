@@ -1,21 +1,37 @@
 // ============================================================================
+// Microsoft Defender XDR IR KQL Runbook
 // File: 18_cloud_workload_exposure_and_behavior_ir.kql
 // Domain: Cloud workloads, exposure, data security, and AI agents
-// Purpose: Cloud workload, exposure, behavior, data security, and agent
-//          incident response hunts for Microsoft Defender XDR Advanced Hunting.
+// Purpose: Cloud workload, exposure, data security, behavior, and agent incident response hunts for Microsoft Defender XDR Advanced Hunting.
+// Coverage: Cloud process, DNS, key vault, audit, and policy enforcement activity, behavior and alert correlation, campaigns, exposure and secure configuration posture, hardware and certificate exposure, data security, malicious cloud files, and AI agent identity review.
+// Tables: AgentsInfo, AlertEvidence, BehaviorEntities, BehaviorInfo, CampaignInfo, CloudAuditEvents, CloudDnsEvents, CloudKeyVaultEvents, CloudPolicyEnforcementEvents, CloudProcessEvents, DataSecurityBehaviors, DataSecurityEvents, DeviceInfo, DeviceProcessEvents, DeviceTvmCertificateInfo, DeviceTvmHardwareFirmware, DeviceTvmInfoGathering, DeviceTvmSecureConfigurationAssessment, DeviceTvmSecureConfigurationAssessmentKB, EmailEvents, ExposureGraphEdges, ExposureGraphNodes, FileMaliciousContentInfo
 // Design rules:
-//   - Defender XDR Advanced Hunting tables only, per schema/xdr_tables.json.
-//   - Every query filters on Timestamp with ago() or a StartTime variable.
-//   - One query per block, two blank lines between blocks.
-//   - No containment actions, automatic response logic, or Sentinel tables.
-//   - CustomDetection-Ready queries use one table and no join or union.
-// Classification summary:
-//   CustomDetection-Ready: 10
-//   Hunting-Only: 14
-// Tier summary: T1=3, T2=10, T3=9, T4=2
+//   - Defender XDR Advanced Hunting tables only (schema/xdr_tables.json).
+//   - Every query filters Timestamp first with ago() or datetime().
+//   - One standalone query per block; two blank lines between queries.
+//   - Complex queries carry inline comments explaining stages and thresholds.
+//   - No containment actions or automatic response logic.
+// Classification summary: 10 CustomDetection-Ready, 14 Hunting-Only.
+// Tier summary: T1=3, T2=10, T3=9, T4=2.
+// Sections:
+//   1. Cloud process and DNS execution behavior
+//   2. Key vault, policy enforcement, and cloud audit anomalies
+//   3. Behavior, alert, and campaign correlation
+//   4. Exposure and secure configuration posture
+//   5. Hardware and certificate exposure
+//   6. Data security and malicious cloud content
+//   7. AI agent identity review
+//   8. Exposure graph pivot
 // ============================================================================
 
 
+// ============================================================================
+// SECTION 1: Cloud process and DNS execution behavior
+// Covers: 18.1, 18.2, 18.3, 18.4
+// Focus: Spot suspicious workload execution and DNS patterns across cloud process and DNS telemetry.
+// ============================================================================
+
+// ----------------------------------------------------------------------------
 // Query 18.1 [Tier 2]: Shell and network tool execution in cloud workloads
 // Classification: CustomDetection-Ready
 // What it catches: Interactive shells, downloaders, and tunneling tools launched in cloud hosts or containers.
@@ -29,6 +45,7 @@ CloudProcessEvents
 | order by Timestamp desc
 
 
+// ----------------------------------------------------------------------------
 // Query 18.2 [Tier 2]: Cloud process launches from temp paths or encoded commands
 // Classification: CustomDetection-Ready
 // What it catches: Cloud processes running from temporary paths or using encoded, pipe-to-shell, or permission-change patterns.
@@ -43,6 +60,7 @@ CloudProcessEvents
 | order by Timestamp desc
 
 
+// ----------------------------------------------------------------------------
 // Query 18.3 [Tier 2]: Suspicious cloud DNS query names and record types
 // Classification: CustomDetection-Ready
 // What it catches: Long encoded hostnames, tunnel-friendly record types, or high-risk TLD lookups from cloud workloads.
@@ -58,6 +76,7 @@ CloudDnsEvents
 | order by Timestamp desc
 
 
+// ----------------------------------------------------------------------------
 // Query 18.4 [Tier 3]: Cloud DNS query burst or algorithmically generated domains
 // Classification: Hunting-Only
 // What it catches: A cloud workload, container, or process generating many distinct DNS queries or NXDOMAIN responses in five minutes.
@@ -66,11 +85,20 @@ CloudDnsEvents
 // ----------------------------------------------------------------------------
 CloudDnsEvents
 | where Timestamp >= ago(7d)
+// Bin by host, container, process, and five minutes to detect DNS query bursts.
 | summarize Queries = count(), DistinctDomains = dcount(DnsQuery), NxDomain = countif(DnsResponseCodeName =~ "NXDOMAIN"), FirstSeen = min(Timestamp), LastSeen = max(Timestamp), SampleDomains = make_set(DnsQuery, 20) by HostName, ContainerName, ProcessName, bin(Timestamp, 5m)
+// Tuning: burst thresholds per five-minute bin; raise for forwarders and service meshes.
 | where DistinctDomains >= 50 or Queries >= 200 or NxDomain >= 25
 | order by DistinctDomains desc
 
 
+// ============================================================================
+// SECTION 2: Key vault, policy enforcement, and cloud audit anomalies
+// Covers: 18.5, 18.6, 18.7, 18.8, 18.9, 18.10
+// Focus: Detect failed or voluminous secret access, policy denials, and anomalous control-plane bursts.
+// ============================================================================
+
+// ----------------------------------------------------------------------------
 // Query 18.5 [Tier 3]: High-volume key vault secret, key, or certificate access
 // Classification: Hunting-Only
 // What it catches: Accounts or IPs performing many key vault operations related to secrets, keys, or certificates.
@@ -80,11 +108,14 @@ CloudDnsEvents
 CloudKeyVaultEvents
 | where Timestamp >= ago(7d)
 | where ActivityName matches regex @"(?i)(secret|key|certificate)"
+// Aggregate secret, key, and certificate operations per identity and source IP.
 | summarize Operations = count(), Vaults = dcount(VaultName), Uris = dcount(RequestUri), Failures = countif(HttpStatusCode >= 400), FirstSeen = min(Timestamp), LastSeen = max(Timestamp), SampleUris = make_set(RequestUri, 10) by AccountUpn, AccountObjectId, IPAddress, UserAgentHeader, AccountApplicationId
+// Tuning: 25 operations over seven days; raise for approved automation and workload identities.
 | where Operations >= 25
 | order by Operations desc
 
 
+// ----------------------------------------------------------------------------
 // Query 18.6 [Tier 1]: Failed key vault authentication or authorization
 // Classification: CustomDetection-Ready
 // What it catches: Key vault requests returning client error status codes.
@@ -98,6 +129,7 @@ CloudKeyVaultEvents
 | order by Timestamp desc
 
 
+// ----------------------------------------------------------------------------
 // Query 18.7 [Tier 1]: Cloud policy enforcement denials
 // Classification: CustomDetection-Ready
 // What it catches: Policy enforcement events that denied a cloud or Kubernetes resource operation.
@@ -111,6 +143,7 @@ CloudPolicyEnforcementEvents
 | order by Timestamp desc
 
 
+// ----------------------------------------------------------------------------
 // Query 18.8 [Tier 3]: Repeated policy denials by resource and reason
 // Classification: Hunting-Only
 // What it catches: Resources or namespaces with repeated denied or audited policy enforcement activity in ten minutes.
@@ -120,11 +153,14 @@ CloudPolicyEnforcementEvents
 CloudPolicyEnforcementEvents
 | where Timestamp >= ago(7d)
 | where ActionType in~ ("Deny", "Audit")
+// Ten-minute bins capture repeated denials per namespace, resource, and reason.
 | summarize Events = count(), Resources = dcount(ResourceName), Denied = countif(ActionType =~ "Deny"), FirstSeen = min(Timestamp), LastSeen = max(Timestamp), Reasons = make_set(Reason, 10) by DataSource, ResourceKind, KubernetesNamespace, ResourceName, bin(Timestamp, 10m)
+// Tuning: denial and audit thresholds; exclude admission controllers and pipelines.
 | where Denied >= 10 or Events >= 25
 | order by Events desc
 
 
+// ----------------------------------------------------------------------------
 // Query 18.9 [Tier 2]: Cloud audit activity from anonymous proxies
 // Classification: CustomDetection-Ready
 // What it catches: Control-plane audit operations performed from a known anonymous proxy address.
@@ -138,6 +174,7 @@ CloudAuditEvents
 | order by Timestamp desc
 
 
+// ----------------------------------------------------------------------------
 // Query 18.10 [Tier 3]: Privileged or tampering cloud audit operation burst
 // Classification: Hunting-Only
 // What it catches: Many access, policy, audit, deletion, or permission operations from one IP in ten minutes.
@@ -146,74 +183,99 @@ CloudAuditEvents
 // ----------------------------------------------------------------------------
 CloudAuditEvents
 | where Timestamp >= ago(7d)
+// Focus on access, policy, role, audit, and deletion operations in the cloud audit log.
 | where OperationName matches regex @"(?i)(policy|role|permission|identity|access|audit|log|trail|delete|remove|disable|destroy|terminate)"
+// Bin by source IP, data source, and user agent to expose burst activity.
 | summarize Operations = count(), Resources = dcount(ResourceId), Actions = dcount(OperationName), FirstSeen = min(Timestamp), LastSeen = max(Timestamp), SampleOperations = make_set(OperationName, 20), SampleResources = make_set(ResourceId, 10) by IPAddress, DataSource, UserAgent, bin(Timestamp, 10m)
+// Tuning: 20 matching operations per ten minutes; adjust for infrastructure-as-code sources.
 | where Operations >= 20
 | order by Operations desc
 
 
+// ============================================================================
+// SECTION 3: Behavior, alert, and campaign correlation
+// Covers: 18.11, 18.12, 18.13
+// Focus: Correlate behaviors, alerts, and campaigns with their underlying entities and email infrastructure.
+// ============================================================================
+
+// ----------------------------------------------------------------------------
 // Query 18.11 [Tier 3]: Behavior to entity chain correlation
 // Classification: Hunting-Only
 // What it catches: Behavior records joined to their involved entities for full behavior context.
 // MITRE ATT&CK: T1078, T1021
 // Tuning: Review behavior titles and entity roles; some behaviors are informational.
 // ----------------------------------------------------------------------------
-let StartTime = ago(7d);
-let behaviors = BehaviorInfo
-    | where Timestamp >= StartTime
-    | project BehaviorId, BehaviorTime = Timestamp, Title, BehaviorCategories = Categories, AttackTechniques, BehaviorSource = ServiceSource, DetectionSource, BehaviorDeviceId = DeviceId, BehaviorAccountUpn = AccountUpn, BehaviorAccountObjectId = AccountObjectId, BehaviorActionType = ActionType;
-let entities = BehaviorEntities
-    | where Timestamp >= StartTime
-    | project BehaviorId, EntityType, EntityRole, DetailedEntityRole, FileName, FolderPath, SHA1, SHA256, RemoteIP, RemoteUrl, EntityAccountName = AccountName, EntityAccountUpn = AccountUpn, EntityDeviceId = DeviceId, EntityDeviceName = DeviceName, CloudResourceId, Application, ProcessCommandLine;
-behaviors
-| join kind=inner entities on BehaviorId
+// BehaviorInfo supplies the title and time; BehaviorEntities supplies involved entities.
+BehaviorInfo
+| where Timestamp >= ago(7d)
+| project BehaviorId, BehaviorTime = Timestamp, Title, BehaviorCategories = Categories, AttackTechniques, BehaviorSource = ServiceSource, DetectionSource, BehaviorDeviceId = DeviceId, BehaviorAccountUpn = AccountUpn, BehaviorAccountObjectId = AccountObjectId, BehaviorActionType = ActionType
+// BehaviorId expands each behavior into its evidence entities.
+| join kind=inner (
+    // Entity rows keep file, network, account, and cloud resource fields for review.
+    BehaviorEntities
+    | where Timestamp >= ago(7d)
+    | project BehaviorId, EntityType, EntityRole, DetailedEntityRole, FileName, FolderPath, SHA1, SHA256, RemoteIP, RemoteUrl, EntityAccountName = AccountName, EntityAccountUpn = AccountUpn, EntityDeviceId = DeviceId, EntityDeviceName = DeviceName, CloudResourceId, Application, ProcessCommandLine
+) on BehaviorId
 | project BehaviorTime, BehaviorId, Title, BehaviorCategories, AttackTechniques, BehaviorSource, DetectionSource, BehaviorDeviceId, BehaviorAccountUpn, EntityType, EntityRole, DetailedEntityRole, EntityDeviceId, EntityDeviceName, EntityAccountName, EntityAccountUpn, FileName, FolderPath, SHA1, SHA256, RemoteIP, RemoteUrl, CloudResourceId, Application, ProcessCommandLine
 | order by BehaviorTime desc
 
 
+// ----------------------------------------------------------------------------
 // Query 18.12 [Tier 4]: Alert evidence correlated with raw process telemetry
 // Classification: Hunting-Only
 // What it catches: Alert process evidence matched to a process event on the same device and command line within one hour.
 // MITRE ATT&CK: T1204, T1059
 // Tuning: Add alert title and severity exclusions for known benign detection noise.
 // ----------------------------------------------------------------------------
-let StartTime = ago(7d);
-let alerts = AlertEvidence
-    | where Timestamp >= StartTime
-    | where EntityType =~ "Process" and isnotempty(FileName)
+// Filter alert evidence to process entities that carry a file name.
+AlertEvidence
+| where Timestamp >= ago(7d)
+| where EntityType =~ "Process" and isnotempty(FileName)
+| extend JoinFileName = tolower(FileName)
+| project AlertId, AlertTitle = Title, AlertTime = Timestamp, AlertSeverity = Severity, DeviceId, JoinFileName, AlertFileName = FileName, AlertSHA256 = SHA256, AlertCommandLine = ProcessCommandLine, AlertAccount = AccountName, AlertRemoteIP = RemoteIP, AlertRemoteUrl = RemoteUrl, AlertAttackTechniques = AttackTechniques
+// Normalized file name and DeviceId join the alert to raw process executions.
+| join kind=inner (
+    // Raw process telemetry supplies the event matched against alert command lines.
+    DeviceProcessEvents
+    | where Timestamp >= ago(7d)
     | extend JoinFileName = tolower(FileName)
-    | project AlertId, AlertTitle = Title, AlertTime = Timestamp, AlertSeverity = Severity, DeviceId, JoinFileName, AlertFileName = FileName, AlertSHA256 = SHA256, AlertCommandLine = ProcessCommandLine, AlertAccount = AccountName, AlertRemoteIP = RemoteIP, AlertRemoteUrl = RemoteUrl, AlertAttackTechniques = AttackTechniques;
-let procs = DeviceProcessEvents
-    | where Timestamp >= StartTime
-    | extend JoinFileName = tolower(FileName)
-    | project DeviceId, JoinFileName, ProcessCommandLine, ProcessTime = Timestamp, ProcessFileName = FileName, ProcessFolderPath = FolderPath, ProcessAccount = AccountName, ProcessSHA256 = SHA256, InitiatingProcessFileName, ProcessReportId = ReportId;
-alerts
-| join kind=inner procs on DeviceId, JoinFileName
+    | project DeviceId, JoinFileName, ProcessCommandLine, ProcessTime = Timestamp, ProcessFileName = FileName, ProcessFolderPath = FolderPath, ProcessAccount = AccountName, ProcessSHA256 = SHA256, InitiatingProcessFileName, ProcessReportId = ReportId
+) on DeviceId, JoinFileName
+// Tuning: 30-minute window either side of the alert evidence timestamp.
 | where ProcessTime >= AlertTime - 30m and ProcessTime <= AlertTime + 30m
 | project AlertTime, ProcessTime, AlertId, AlertTitle, AlertSeverity, AlertAttackTechniques, DeviceId, AlertFileName, ProcessFileName, AlertSHA256, ProcessSHA256, AlertCommandLine, ProcessCommandLine, AlertAccount, ProcessAccount, ProcessFolderPath, InitiatingProcessFileName, AlertRemoteIP, AlertRemoteUrl, ProcessReportId
 | order by ProcessTime desc
 
 
+// ----------------------------------------------------------------------------
 // Query 18.13 [Tier 3]: Campaign attribution to sender infrastructure
 // Classification: Hunting-Only
 // What it catches: Campaign records joined to email events for sender domains, IPs, subjects, and delivery outcomes.
 // MITRE ATT&CK: T1583.001, T1566
 // Tuning: Extend the lookback when campaigns span more than thirty days.
 // ----------------------------------------------------------------------------
-let StartTime = ago(30d);
-let campaigns = CampaignInfo
-    | where Timestamp >= StartTime
-    | where isnotempty(CampaignId)
-    | project CampaignId, CampaignName, CampaignType, CampaignSubtype, NetworkMessageId, CampaignRecipient = RecipientEmailAddress, CampaignTime = Timestamp;
-let mails = EmailEvents
-    | where Timestamp >= StartTime
-    | project NetworkMessageId, SenderFromAddress, SenderFromDomain, SenderIPv4, SenderIPv6, RecipientEmailAddress, Subject, DeliveryAction, DeliveryLocation, ThreatTypes, ThreatNames, EmailDirection, ReportId;
-campaigns
-| join kind=inner mails on NetworkMessageId
+CampaignInfo
+| where Timestamp >= ago(30d)
+| where isnotempty(CampaignId)
+| project CampaignId, CampaignName, CampaignType, CampaignSubtype, NetworkMessageId, CampaignRecipient = RecipientEmailAddress, CampaignTime = Timestamp
+// NetworkMessageId ties each campaign record to the delivered message.
+| join kind=inner (
+    // EmailEvents adds sender infrastructure, subject, and delivery outcome for the campaign.
+    EmailEvents
+    | where Timestamp >= ago(30d)
+    | project NetworkMessageId, SenderFromAddress, SenderFromDomain, SenderIPv4, SenderIPv6, RecipientEmailAddress, Subject, DeliveryAction, DeliveryLocation, ThreatTypes, ThreatNames, EmailDirection, ReportId
+) on NetworkMessageId
 | project CampaignTime, CampaignId, CampaignName, CampaignType, CampaignSubtype, NetworkMessageId, SenderFromAddress, SenderFromDomain, SenderIPv4, RecipientEmailAddress, Subject, DeliveryAction, DeliveryLocation, ThreatTypes, ThreatNames, EmailDirection, ReportId
 | order by CampaignTime desc
 
 
+// ============================================================================
+// SECTION 4: Exposure and secure configuration posture
+// Covers: 18.14, 18.15, 18.16
+// Focus: Review internet-facing exposure and noncompliant security configurations with trend context.
+// ============================================================================
+
+// ----------------------------------------------------------------------------
 // Query 18.14 [Tier 2]: Internet-facing devices with medium or high exposure
 // Classification: Hunting-Only
 // What it catches: Internet-facing devices whose exposure level is medium or high.
@@ -228,6 +290,7 @@ DeviceInfo
 | order by Timestamp desc
 
 
+// ----------------------------------------------------------------------------
 // Query 18.15 [Tier 2]: Applicable noncompliant security configurations
 // Classification: CustomDetection-Ready
 // What it catches: Applicable configuration checks that are not compliant on devices.
@@ -241,54 +304,67 @@ DeviceTvmSecureConfigurationAssessment
 | order by ConfigurationImpact desc, Timestamp desc
 
 
+// ----------------------------------------------------------------------------
 // Query 18.16 [Tier 3]: Secure configuration noncompliance trend
 // Classification: Hunting-Only
 // What it catches: Noncompliant device counts per configuration identifier over daily buckets with KB names.
 // MITRE ATT&CK: T1562.001
 // Tuning: The KB is a static reference table without a Timestamp column; the assessment table supplies the time filter.
 // ----------------------------------------------------------------------------
-let StartTime = ago(14d);
-let assessments = DeviceTvmSecureConfigurationAssessment
-    | where Timestamp >= StartTime
-    | where IsApplicable == true and IsCompliant == false
-    | summarize NonCompliantDevices = dcount(DeviceId), FirstSeen = min(Timestamp), LastSeen = max(Timestamp) by ConfigurationId, Day = startofday(Timestamp);
-let kb = DeviceTvmSecureConfigurationAssessmentKB
-    | project ConfigurationId, ConfigurationName, ConfigurationCategory, ConfigurationSubcategory, RiskDescription;
-assessments
-| join kind=leftouter kb on ConfigurationId
+// The assessment table supplies Timestamp; the KB table is static reference data.
+DeviceTvmSecureConfigurationAssessment
+| where Timestamp >= ago(14d)
+| where IsApplicable == true and IsCompliant == false
+| summarize NonCompliantDevices = dcount(DeviceId), FirstSeen = min(Timestamp), LastSeen = max(Timestamp) by ConfigurationId, Day = startofday(Timestamp)
+// Left outer join keeps noncompliant configurations even when no KB row matches.
+| join kind=leftouter (
+    // KB projection adds readable configuration names without a time predicate.
+    DeviceTvmSecureConfigurationAssessmentKB
+    | project ConfigurationId, ConfigurationName, ConfigurationCategory, ConfigurationSubcategory, RiskDescription
+) on ConfigurationId
 | project Day, ConfigurationId, ConfigurationName, ConfigurationCategory, ConfigurationSubcategory, NonCompliantDevices, FirstSeen, LastSeen, RiskDescription
 | order by Day desc, NonCompliantDevices desc
 
 
+// ============================================================================
+// SECTION 5: Hardware and certificate exposure
+// Covers: 18.17, 18.18
+// Focus: Find rare hardware and firmware components and weak or expiring certificates on recently seen devices.
+// ============================================================================
+
+// ----------------------------------------------------------------------------
 // Query 18.17 [Tier 3]: Rare hardware and firmware components on recently seen devices
 // Classification: Hunting-Only
 // What it catches: Hardware or firmware component versions present on two or fewer recently seen devices.
 // MITRE ATT&CK: T1542, T1014
 // Tuning: Hardware inventory has no Timestamp column; the recent-device subquery supplies the time filter.
 // ----------------------------------------------------------------------------
-let StartTime = ago(7d);
-let recentDevices = DeviceTvmInfoGathering
-    | where Timestamp >= StartTime
-    | summarize LastSeen = max(Timestamp) by DeviceId, RecentDeviceName = DeviceName;
-recentDevices
+// Recent device presence limits hardware inventory to hosts seen in the last seven days.
+DeviceTvmInfoGathering
+| where Timestamp >= ago(7d)
+| summarize LastSeen = max(Timestamp) by DeviceId, RecentDeviceName = DeviceName
+// Join on DeviceId; the inventory table has no Timestamp, so the subquery bounds time.
 | join kind=inner DeviceTvmHardwareFirmware on DeviceId
 | summarize Devices = dcount(DeviceId), FirstSeen = min(LastSeen), LastSeen = max(LastSeen), SampleDevices = make_set(RecentDeviceName, 5) by ComponentType, Manufacturer, ComponentName, ComponentFamily, ComponentVersion
+// Tuning: rarity cut of two devices surfaces unusual components for review.
 | where Devices <= 2
 | order by ComponentType asc, Devices asc
 
 
+// ----------------------------------------------------------------------------
 // Query 18.18 [Tier 3]: Weak or expiring certificates on recently seen devices
 // Classification: Hunting-Only
 // What it catches: Certificates with weak signatures, small keys, or expiration within thirty days.
 // MITRE ATT&CK: T1553.004, T1606
 // Tuning: Certificate inventory has no Timestamp column; the recent-device subquery supplies the time filter.
 // ----------------------------------------------------------------------------
-let StartTime = ago(7d);
-let recentDevices = DeviceTvmInfoGathering
-    | where Timestamp >= StartTime
-    | summarize LastSeen = max(Timestamp) by DeviceId, RecentDeviceName = DeviceName;
-recentDevices
+// Recent device presence bounds certificate inventory queries that lack Timestamp.
+DeviceTvmInfoGathering
+| where Timestamp >= ago(7d)
+| summarize LastSeen = max(Timestamp) by DeviceId, RecentDeviceName = DeviceName
+// Join certificate inventory to recently seen devices by DeviceId.
 | join kind=inner DeviceTvmCertificateInfo on DeviceId
+// Match weak signature algorithms, short keys, or certificates expiring within thirty days.
 | where SignatureAlgorithm matches regex @"(?i)(md5|sha1)"
     or (isnotempty(KeySize) and toint(KeySize) < 2048)
     or (isnotempty(ExpirationDate) and todatetime(ExpirationDate) < now() + 30d)
@@ -296,6 +372,13 @@ recentDevices
 | order by ExpirationDate asc
 
 
+// ============================================================================
+// SECTION 6: Data security and malicious cloud content
+// Covers: 18.19, 18.20, 18.21
+// Focus: Review anomalous data security behaviors, risky AI or DLP activity, and malicious cloud files.
+// ============================================================================
+
+// ----------------------------------------------------------------------------
 // Query 18.19 [Tier 2]: Anomalous data security behaviors
 // Classification: CustomDetection-Ready
 // What it catches: Data security behavior records flagged as anomalous.
@@ -309,6 +392,7 @@ DataSecurityBehaviors
 | order by Timestamp desc
 
 
+// ----------------------------------------------------------------------------
 // Query 18.20 [Tier 2]: Risky AI usage or DLP matches involving sensitive content
 // Classification: CustomDetection-Ready
 // What it catches: Data security events with risky AI usage categories, DLP matches, or sensitive info types.
@@ -322,6 +406,7 @@ DataSecurityEvents
 | order by Timestamp desc
 
 
+// ----------------------------------------------------------------------------
 // Query 18.21 [Tier 1]: Malicious files identified in cloud workloads
 // Classification: CustomDetection-Ready
 // What it catches: Files in cloud storage or collaboration workloads with threat types, names, or detections.
@@ -335,6 +420,13 @@ FileMaliciousContentInfo
 | order by Timestamp desc
 
 
+// ============================================================================
+// SECTION 7: AI agent identity review
+// Covers: 18.22, 18.23
+// Focus: Inspect blocked, deleted, broadly shared, or externally connected AI agent identities.
+// ============================================================================
+
+// ----------------------------------------------------------------------------
 // Query 18.22 [Tier 2]: Blocked or uninstalled AI agent identities
 // Classification: Hunting-Only
 // What it catches: Agent identity records whose lifecycle status is blocked, uninstalled, or deleted.
@@ -348,6 +440,7 @@ AgentsInfo
 | order by Timestamp desc
 
 
+// ----------------------------------------------------------------------------
 // Query 18.23 [Tier 2]: Agents with broad sharing, MCP servers, or external endpoints
 // Classification: Hunting-Only
 // What it catches: Agent identities shared with principals or configured with MCP servers or runtime endpoints.
@@ -362,23 +455,34 @@ AgentsInfo
 | order by Timestamp desc
 
 
+// ============================================================================
+// SECTION 8: Exposure graph pivot
+// Covers: 18.24
+// Focus: Pivot internet-facing devices into exposure graph nodes and edges for connected exposed resources.
+// ============================================================================
+
+// ----------------------------------------------------------------------------
 // Query 18.24 [Tier 4]: Exposure graph pivot from internet-facing devices
 // Classification: Hunting-Only
 // What it catches: Internet-facing devices joined to exposure graph nodes and edges to show connected exposed resources.
 // MITRE ATT&CK: T1190, T1133, T1018
 // Tuning: Exposure graph tables are current-state snapshots without Timestamp; DeviceInfo supplies the time filter.
 // ----------------------------------------------------------------------------
-let StartTime = ago(7d);
-let exposedDevices = DeviceInfo
-    | where Timestamp >= StartTime
-    | where IsInternetFacing == true
-    | summarize DeviceLastSeen = max(Timestamp) by DeviceId, DeviceName, ExposureLevel;
-let nodes = ExposureGraphNodes
-    | project NodeId, NodeName, NodeLabel, NodeCategories = Categories, NodeProperties;
-let edges = ExposureGraphEdges
-    | project SourceNodeId, SourceNodeName, EdgeLabel, TargetNodeId, TargetNodeName, TargetNodeLabel, TargetNodeCategories;
-exposedDevices
-| join kind=inner nodes on $left.DeviceName == $right.NodeName
-| join kind=leftouter edges on $left.NodeId == $right.SourceNodeId
+// DeviceInfo is the only time-bounded source; exposure graph tables are snapshots.
+DeviceInfo
+| where Timestamp >= ago(7d)
+| where IsInternetFacing == true
+| summarize DeviceLastSeen = max(Timestamp) by DeviceId, DeviceName, ExposureLevel
+// Join by name because exposure graph node names match DeviceInfo device names.
+| join kind=inner (
+    // Nodes describe exposed resources; edges connect them to the device node.
+    ExposureGraphNodes
+    | project NodeId, NodeName, NodeLabel, NodeCategories = Categories, NodeProperties
+) on $left.DeviceName == $right.NodeName
+// Left outer edge join retains exposed devices that have no recorded edge.
+| join kind=leftouter (
+    ExposureGraphEdges
+    | project SourceNodeId, SourceNodeName, EdgeLabel, TargetNodeId, TargetNodeName, TargetNodeLabel, TargetNodeCategories
+) on $left.NodeId == $right.SourceNodeId
 | project DeviceLastSeen, DeviceId, DeviceName, ExposureLevel, NodeId, NodeLabel, NodeName, NodeCategories, NodeProperties, EdgeLabel, TargetNodeId, TargetNodeName, TargetNodeLabel, TargetNodeCategories
 | order by DeviceLastSeen desc

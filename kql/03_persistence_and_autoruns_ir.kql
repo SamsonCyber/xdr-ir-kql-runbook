@@ -1,23 +1,38 @@
 // ============================================================================
+// Microsoft Defender XDR IR KQL Runbook
 // File: 03_persistence_and_autoruns_ir.kql
 // Domain: Persistence and autoruns
 // Purpose: Hunt host persistence across registry autoruns, services, scheduled
-//          tasks, WMI event subscriptions, logon triggers, COM hijacking, LSA
-//          packages, print processors, BITS jobs, SSH keys, PowerShell profiles,
-//          and browser extensions.
-// Design:  Every query is a standalone Advanced Hunting block. Registry and
-//          file queries use a 30-day window because persistence is often older
-//          than the incident. Command-line queries use well-known tool names
-//          and flags rather than undocumented paths.
+//          tasks, WMI event subscriptions, logon triggers, LSA packages, print
+//          processors, BITS jobs, SSH keys, PowerShell profiles, and browser
+//          extensions.
+// Coverage: Run and RunOnce keys, Startup folder, service registry values and
+//           install command lines, TaskCache and task creation, WMI event
+//           subscriptions, Winlogon values, Image File Execution Options,
+//           AppInit_DLLs, COM CLSID hijacks, LSA packages, print processors,
+//           BITS transfers, SSH authorized_keys, PowerShell profiles, browser
+//           extension manifests, and a per-device persistence summary.
+// Tables: DeviceFileEvents, DeviceProcessEvents, DeviceRegistryEvents
+// Design rules:
+//   - Defender XDR Advanced Hunting tables only (schema/xdr_tables.json).
+//   - Every query filters Timestamp first with ago() or datetime().
+//   - One standalone query per block; two blank lines between queries.
+//   - Complex queries carry inline comments explaining stages and thresholds.
+//   - No containment actions or automatic response logic.
 // Classification summary: 17 CustomDetection-Ready, 3 Hunting-Only.
-// Query map: 3.1 Run/RunOnce keys, 3.2 Startup folder, 3.3 Service registry,
-//          3.4 Service install command lines, 3.5 TaskCache registry, 3.6 Task
-//          creation command lines, 3.7 WMI subscription command lines, 3.8 WMI
-//          subscription correlation, 3.9 Winlogon values, 3.10 IFEO, 3.11
-//          AppInit_DLLs, 3.12 COM hijacking, 3.13 LSA packages, 3.14 Print
-//          processors, 3.15 BITS jobs, 3.16 SSH authorized_keys, 3.17
-//          PowerShell profiles, 3.18 Browser extensions, 3.19 Persistence
-//          bundle summary, 3.20 Scheduled task file correlation.
+// Tier summary: T1=2, T2=15, T3=2, T4=1.
+// Sections:
+//   1. Autorun keys and startup folder
+//   2. Service and scheduled task persistence
+//   3. WMI subscriptions, logon triggers, and registry hijacks
+//   4. BITS jobs, SSH keys, profiles, and browser extensions
+//   5. Persistence summary and task file correlation
+// ============================================================================
+
+// ============================================================================
+// SECTION 1: Autorun keys and startup folder
+// Covers: 3.1, 3.2
+// Focus: Find Run and RunOnce registry writes and Startup folder payloads that launch at user or machine logon.
 // ============================================================================
 
 // ----------------------------------------------------------------------------
@@ -27,9 +42,8 @@
 // MITRE ATT&CK: T1547.001
 // Tuning: Exclude known software deployment writers after the first week.
 // ----------------------------------------------------------------------------
-let StartTime = ago(30d);
 DeviceRegistryEvents
-| where Timestamp >= StartTime
+| where Timestamp >= ago(30d)
 | where ActionType in~ ("RegistryValueSet", "RegistryKeyCreated")
 | where RegistryKey contains @"\CurrentVersion\Run" or RegistryKey contains @"\Policies\Explorer\Run"
 | project Timestamp, DeviceId, DeviceName, ActionType, RegistryKey, RegistryValueName, RegistryValueData, InitiatingProcessFileName, InitiatingProcessCommandLine, InitiatingProcessAccountName, ReportId
@@ -39,13 +53,19 @@ DeviceRegistryEvents
 // Classification: CustomDetection-Ready
 // What it catches: Files created, renamed, or modified in a user or all-users Startup folder.
 // MITRE ATT&CK: T1547.001
+// Tuning: Exclude managed software deployment writers by parent process; review any script or shortcut dropped here from a user path.
 // ----------------------------------------------------------------------------
-let StartTime = ago(30d);
 DeviceFileEvents
-| where Timestamp >= StartTime
+| where Timestamp >= ago(30d)
 | where ActionType in~ ("FileCreated", "FileModified", "FileRenamed")
 | where FolderPath contains @"\Start Menu\Programs\Startup"
 | project Timestamp, DeviceId, DeviceName, ActionType, FileName, FolderPath, SHA256, InitiatingProcessFileName, InitiatingProcessCommandLine, InitiatingProcessAccountName, ReportId
+
+// ============================================================================
+// SECTION 2: Service and scheduled task persistence
+// Covers: 3.3, 3.4, 3.5, 3.6
+// Focus: Find service and scheduled task persistence through registry writes and the command lines that create them.
+// ============================================================================
 
 // ----------------------------------------------------------------------------
 // Query 3.3 [Tier 2]: Service registry values written
@@ -54,9 +74,8 @@ DeviceFileEvents
 // MITRE ATT&CK: T1543.003
 // Tuning: Baseline service installs from your patch and agent tooling.
 // ----------------------------------------------------------------------------
-let StartTime = ago(30d);
 DeviceRegistryEvents
-| where Timestamp >= StartTime
+| where Timestamp >= ago(30d)
 | where ActionType in~ ("RegistryValueSet", "RegistryKeyCreated")
 | where RegistryKey contains @"\SYSTEM\CurrentControlSet\Services\"
 | where RegistryValueName in~ ("ImagePath", "ServiceDll", "FailureCommand")
@@ -67,10 +86,10 @@ DeviceRegistryEvents
 // Classification: CustomDetection-Ready
 // What it catches: sc create, sc config, and New-Service executions.
 // MITRE ATT&CK: T1543.003
+// Tuning: Exclude approved installer and deployment accounts; prioritize services whose command line points at user-writable or temp paths.
 // ----------------------------------------------------------------------------
-let StartTime = ago(30d);
 DeviceProcessEvents
-| where Timestamp >= StartTime
+| where Timestamp >= ago(30d)
 | where ProcessCommandLine matches regex @"(?i)(\bsc(\.exe)?\s+(create|config)\b|\bNew-Service\b)"
 | project Timestamp, DeviceId, DeviceName, FileName, FolderPath, ProcessCommandLine, AccountName, SHA256, ProcessId, ReportId
 
@@ -79,10 +98,10 @@ DeviceProcessEvents
 // Classification: CustomDetection-Ready
 // What it catches: Writes under the TaskCache Tree and Tasks keys.
 // MITRE ATT&CK: T1053.005
+// Tuning: Updaters rewrite TaskCache values often; baseline the task folders your software management tool owns.
 // ----------------------------------------------------------------------------
-let StartTime = ago(30d);
 DeviceRegistryEvents
-| where Timestamp >= StartTime
+| where Timestamp >= ago(30d)
 | where ActionType in~ ("RegistryValueSet", "RegistryKeyCreated", "RegistryKeyDeleted")
 | where RegistryKey contains @"\Schedule\TaskCache\"
 | project Timestamp, DeviceId, DeviceName, ActionType, RegistryKey, RegistryValueName, RegistryValueData, InitiatingProcessFileName, InitiatingProcessCommandLine, InitiatingProcessAccountName, ReportId
@@ -92,22 +111,28 @@ DeviceRegistryEvents
 // Classification: CustomDetection-Ready
 // What it catches: schtasks create or change and PowerShell task registration calls.
 // MITRE ATT&CK: T1053.005
+// Tuning: Exclude the endpoint management account once its task history is reviewed; keep user-context task creation at higher tier.
 // ----------------------------------------------------------------------------
-let StartTime = ago(30d);
 DeviceProcessEvents
-| where Timestamp >= StartTime
+| where Timestamp >= ago(30d)
 | where ProcessCommandLine matches regex @"(?i)(schtasks(\.exe)?\s+/(create|change)\b|Register-ScheduledTask\b|New-ScheduledTask\b)"
 | project Timestamp, DeviceId, DeviceName, FileName, ProcessCommandLine, AccountName, ProcessId, ReportId
+
+// ============================================================================
+// SECTION 3: WMI subscriptions, logon triggers, and registry hijacks
+// Covers: 3.7, 3.8, 3.9, 3.10, 3.11, 3.12, 3.13, 3.14
+// Focus: Find code execution triggers and image load hijacks registered through WMI, Winlogon, IFEO, AppInit, COM, LSA, and print subsystems.
+// ============================================================================
 
 // ----------------------------------------------------------------------------
 // Query 3.7 [Tier 2]: WMI event subscription command lines
 // Classification: CustomDetection-Ready
 // What it catches: mofcomp, WMI event registration cmdlets, and subscription class names.
 // MITRE ATT&CK: T1047, T1546.003
+// Tuning: Rare in managed estates; confirm whether application control blocks mofcomp and subscription cmdlets in your build.
 // ----------------------------------------------------------------------------
-let StartTime = ago(30d);
 DeviceProcessEvents
-| where Timestamp >= StartTime
+| where Timestamp >= ago(30d)
 | where ProcessCommandLine matches regex @"(?i)(mofcomp(\.exe)?\b|Register-WmiEvent\b|Register-CimIndicationEvent\b|__EventFilter\b|CommandLineEventConsumer\b|ActiveScriptEventConsumer\b)"
     or ProcessCommandLine contains @"root\subscription"
 | project Timestamp, DeviceId, DeviceName, FileName, ProcessCommandLine, AccountName, ProcessId, ReportId
@@ -117,19 +142,21 @@ DeviceProcessEvents
 // Classification: Hunting-Only
 // What it catches: mofcomp execution on a device within minutes of a MOF file write.
 // MITRE ATT&CK: T1047, T1546.003
+// Tuning: Software installs can drop a MOF and run mofcomp together; exclude known management binaries after baseline.
 // ----------------------------------------------------------------------------
-let StartTime = ago(30d);
-let wmiproc = DeviceProcessEvents
-| where Timestamp >= StartTime
+// Stage 1: collect mofcomp executions with the process context needed to match a file write.
+DeviceProcessEvents
+| where Timestamp >= ago(30d)
 | where ProcessCommandLine contains "mofcomp"
-| project DeviceId, DeviceName, WmiProcessTime = ProcessCreationTime, WmiProcessId = ProcessId, WmiCommand = ProcessCommandLine, WmiAccount = AccountName;
-let moffile = DeviceFileEvents
-| where Timestamp >= StartTime
-| where ActionType in~ ("FileCreated", "FileModified", "FileRenamed")
-| where FileName endswith ".mof"
-| project DeviceId, MofFileName = FileName, MofFolder = FolderPath, MofTime = Timestamp, MofProcess = InitiatingProcessFileName;
-wmiproc
-| join kind=inner moffile on DeviceId
+| project DeviceId, DeviceName, WmiProcessTime = ProcessCreationTime, WmiProcessId = ProcessId, WmiCommand = ProcessCommandLine, WmiAccount = AccountName
+// Stage 2: join inline MOF file writes and bound the time gap so unrelated MOF activity on the host is excluded.
+| join kind=inner (
+    DeviceFileEvents
+    | where Timestamp >= ago(30d)
+    | where ActionType in~ ("FileCreated", "FileModified", "FileRenamed")
+    | where FileName endswith ".mof"
+    | project DeviceId, MofFileName = FileName, MofFolder = FolderPath, MofTime = Timestamp, MofProcess = InitiatingProcessFileName
+) on DeviceId
 | where MofTime >= WmiProcessTime - 10m and MofTime <= WmiProcessTime + 5m
 | project Timestamp = WmiProcessTime, DeviceId, DeviceName, WmiCommand, WmiAccount, MofFileName, MofFolder, MofProcess
 
@@ -138,10 +165,10 @@ wmiproc
 // Classification: CustomDetection-Ready
 // What it catches: Writes to Winlogon values that launch programs at logon.
 // MITRE ATT&CK: T1547.004
+// Tuning: Baseline hypervisor, accessibility, and remote support tools that write these values; any other writer is high interest.
 // ----------------------------------------------------------------------------
-let StartTime = ago(30d);
 DeviceRegistryEvents
-| where Timestamp >= StartTime
+| where Timestamp >= ago(30d)
 | where ActionType in~ ("RegistryValueSet", "RegistryKeyCreated")
 | where RegistryKey contains @"\Microsoft\Windows NT\CurrentVersion\Winlogon"
 | where RegistryValueName in~ ("Shell", "Userinit", "Notify", "AppSetup", "VmApplet", "Taskman")
@@ -152,10 +179,10 @@ DeviceRegistryEvents
 // Classification: CustomDetection-Ready
 // What it catches: Debugger, GlobalFlag, and SilentProcessExit values written under IFEO.
 // MITRE ATT&CK: T1546.012
+// Tuning: Some debuggers and compatibility shims write IFEO values; check the writer path and signer before escalating.
 // ----------------------------------------------------------------------------
-let StartTime = ago(30d);
 DeviceRegistryEvents
-| where Timestamp >= StartTime
+| where Timestamp >= ago(30d)
 | where ActionType in~ ("RegistryValueSet", "RegistryKeyCreated")
 | where RegistryKey contains @"\Image File Execution Options\"
 | where RegistryKey contains "Debugger" or RegistryKey contains "SilentProcessExit"
@@ -167,10 +194,10 @@ DeviceRegistryEvents
 // Classification: CustomDetection-Ready
 // What it catches: AppInit_DLLs and LoadAppInit_DLLs writes for 32-bit or 64-bit hosts.
 // MITRE ATT&CK: T1546.010
+// Tuning: AppInit_DLLs is rarely written on modern builds; treat any write outside a known compatibility tool as suspicious.
 // ----------------------------------------------------------------------------
-let StartTime = ago(30d);
 DeviceRegistryEvents
-| where Timestamp >= StartTime
+| where Timestamp >= ago(30d)
 | where ActionType in~ ("RegistryValueSet", "RegistryKeyCreated")
 | where RegistryKey contains @"\Windows\CurrentVersion\Windows"
 | where RegistryValueName in~ ("AppInit_DLLs", "LoadAppInit_DLLs")
@@ -183,9 +210,8 @@ DeviceRegistryEvents
 // MITRE ATT&CK: T1546.015
 // Tuning: Scope to HKCU Classes first for low noise, then add HKLM after review.
 // ----------------------------------------------------------------------------
-let StartTime = ago(30d);
 DeviceRegistryEvents
-| where Timestamp >= StartTime
+| where Timestamp >= ago(30d)
 | where ActionType in~ ("RegistryValueSet", "RegistryKeyCreated")
 | where RegistryKey contains @"\Software\Classes\CLSID\"
 | where RegistryKey contains "InprocServer32" or RegistryKey contains "LocalServer32" or RegistryKey contains "TreatAs"
@@ -196,10 +222,10 @@ DeviceRegistryEvents
 // Classification: CustomDetection-Ready
 // What it catches: Writes to Security Packages, Authentication Packages, or Notification Packages.
 // MITRE ATT&CK: T1547.005
+// Tuning: Package installs and backup agents may update these lists; compare the written package name against approved security tooling.
 // ----------------------------------------------------------------------------
-let StartTime = ago(30d);
 DeviceRegistryEvents
-| where Timestamp >= StartTime
+| where Timestamp >= ago(30d)
 | where ActionType in~ ("RegistryValueSet", "RegistryKeyCreated")
 | where RegistryKey contains @"\Control\Lsa"
 | where RegistryValueName in~ ("Security Packages", "Authentication Packages", "Notification Packages")
@@ -210,23 +236,29 @@ DeviceRegistryEvents
 // Classification: CustomDetection-Ready
 // What it catches: Registry writes under the print processor, monitor, and providers keys.
 // MITRE ATT&CK: T1547.012
+// Tuning: Print driver installs write these keys; correlate with driver install windows and print spooler events.
 // ----------------------------------------------------------------------------
-let StartTime = ago(30d);
 DeviceRegistryEvents
-| where Timestamp >= StartTime
+| where Timestamp >= ago(30d)
 | where ActionType in~ ("RegistryValueSet", "RegistryKeyCreated")
 | where RegistryKey contains @"\Control\Print\Environments" or RegistryKey contains @"\Control\Print\Monitors" or RegistryKey contains @"\Control\Print\Providers"
 | project Timestamp, DeviceId, DeviceName, RegistryKey, RegistryValueName, RegistryValueData, InitiatingProcessFileName, InitiatingProcessCommandLine, ReportId
+
+// ============================================================================
+// SECTION 4: BITS jobs, SSH keys, profiles, and browser extensions
+// Covers: 3.15, 3.16, 3.17, 3.18
+// Focus: Find persistence placed in transfer jobs, SSH authorized_keys, PowerShell profiles, and browser extension directories.
+// ============================================================================
 
 // ----------------------------------------------------------------------------
 // Query 3.15 [Tier 2]: BITS transfer job command lines
 // Classification: CustomDetection-Ready
 // What it catches: bitsadmin and Start-BitsTransfer job creation.
 // MITRE ATT&CK: T1197
+// Tuning: Some management tools use bitsadmin or Start-BitsTransfer; allowlist by account and job destination after review.
 // ----------------------------------------------------------------------------
-let StartTime = ago(30d);
 DeviceProcessEvents
-| where Timestamp >= StartTime
+| where Timestamp >= ago(30d)
 | where ProcessCommandLine matches regex @"(?i)(bitsadmin(\.exe)?\s+/|Start-BitsTransfer\b)"
 | project Timestamp, DeviceId, DeviceName, FileName, ProcessCommandLine, AccountName, ProcessId, ReportId
 
@@ -235,10 +267,10 @@ DeviceProcessEvents
 // Classification: CustomDetection-Ready
 // What it catches: Creation or modification of authorized_keys files in any .ssh folder.
 // MITRE ATT&CK: T1098.004
+// Tuning: Git, backup, and admin tooling can write authorized_keys; exclude known management accounts and read the key value.
 // ----------------------------------------------------------------------------
-let StartTime = ago(30d);
 DeviceFileEvents
-| where Timestamp >= StartTime
+| where Timestamp >= ago(30d)
 | where ActionType in~ ("FileCreated", "FileModified", "FileRenamed")
 | where FileName =~ "authorized_keys"
 | where FolderPath contains @"\.ssh"
@@ -249,10 +281,10 @@ DeviceFileEvents
 // Classification: CustomDetection-Ready
 // What it catches: Writes to current user or all users PowerShell profile scripts.
 // MITRE ATT&CK: T1546.013
+// Tuning: Helpdesk and developer tooling often create profile scripts; baseline known profile paths per user group.
 // ----------------------------------------------------------------------------
-let StartTime = ago(30d);
 DeviceFileEvents
-| where Timestamp >= StartTime
+| where Timestamp >= ago(30d)
 | where ActionType in~ ("FileCreated", "FileModified", "FileRenamed")
 | where FileName in~ ("profile.ps1", "Microsoft.PowerShell_profile.ps1", "Microsoft.VSCode_profile.ps1")
 | where FolderPath contains @"\PowerShell" or FolderPath contains @"\WindowsPowerShell"
@@ -265,47 +297,59 @@ DeviceFileEvents
 // MITRE ATT&CK: T1176
 // Tuning: Allow known extension update paths for managed browsers.
 // ----------------------------------------------------------------------------
-let StartTime = ago(30d);
 DeviceFileEvents
-| where Timestamp >= StartTime
+| where Timestamp >= ago(30d)
 | where ActionType in~ ("FileCreated", "FileModified", "FileRenamed")
 | where FileName =~ "manifest.json"
 | where FolderPath contains @"\Extensions\" and (FolderPath contains @"\User Data\" or FolderPath contains @"\Profiles\")
 | project Timestamp, DeviceId, DeviceName, ActionType, FileName, FolderPath, SHA256, InitiatingProcessFileName, InitiatingProcessCommandLine, ReportId
+
+// ============================================================================
+// SECTION 5: Persistence summary and task file correlation
+// Covers: 3.19, 3.20
+// Focus: Summarize persistence mechanisms per device and confirm scheduled task creation against task file writes.
+// ============================================================================
 
 // ----------------------------------------------------------------------------
 // Query 3.19 [Tier 4]: Persistence bundle summary per device
 // Classification: Hunting-Only
 // What it catches: Devices with several persistence mechanisms written in the same day.
 // MITRE ATT&CK: T1547, T1543.003, T1053.005, T1546.003
+// Tuning: Summary counts include benign installs; keep the persistence type filter tight to the combinations you consider high risk.
 // ----------------------------------------------------------------------------
-let StartTime = ago(30d);
-let runkey = DeviceRegistryEvents
-| where Timestamp >= StartTime
-| where ActionType in~ ("RegistryValueSet", "RegistryKeyCreated")
-| where RegistryKey contains @"\CurrentVersion\Run" or RegistryKey contains @"\Policies\Explorer\Run"
-| extend PersistenceType = "RegistryRunKey", Detail = strcat(RegistryKey, " | ", RegistryValueName, " = ", RegistryValueData);
-let svcreg = DeviceRegistryEvents
-| where Timestamp >= StartTime
-| where ActionType in~ ("RegistryValueSet", "RegistryKeyCreated")
-| where RegistryKey contains @"\SYSTEM\CurrentControlSet\Services\"
-| where RegistryValueName in~ ("ImagePath", "ServiceDll", "FailureCommand")
-| extend PersistenceType = "ServiceRegistry", Detail = strcat(RegistryKey, " | ", RegistryValueName, " = ", RegistryValueData);
-let taskreg = DeviceRegistryEvents
-| where Timestamp >= StartTime
-| where RegistryKey contains @"\Schedule\TaskCache\"
-| extend PersistenceType = "ScheduledTaskRegistry", Detail = strcat(RegistryKey, " | ", RegistryValueName);
-let startupfile = DeviceFileEvents
-| where Timestamp >= StartTime
-| where ActionType in~ ("FileCreated", "FileRenamed", "FileModified")
-| where FolderPath contains @"\Start Menu\Programs\Startup"
-| extend PersistenceType = "StartupFolder", Detail = strcat(FolderPath, " | ", FileName);
-let wmiproc = DeviceProcessEvents
-| where Timestamp >= StartTime
-| where ProcessCommandLine matches regex @"(?i)(mofcomp(\.exe)?\b|Register-WmiEvent\b|__EventFilter\b|CommandLineEventConsumer\b|ActiveScriptEventConsumer\b)"
-| extend PersistenceType = "WmiEventSubscription", Detail = ProcessCommandLine;
-union runkey, svcreg, taskreg, startupfile, wmiproc
+// Stage 1: normalize each persistence source into the same columns before the union.
+union
+    (DeviceRegistryEvents
+    | where Timestamp >= ago(30d)
+    | where ActionType in~ ("RegistryValueSet", "RegistryKeyCreated")
+    | where RegistryKey contains @"\CurrentVersion\Run" or RegistryKey contains @"\Policies\Explorer\Run"
+    | extend PersistenceType = "RegistryRunKey", Detail = strcat(RegistryKey, " | ", RegistryValueName, " = ", RegistryValueData)),
+    // Service registry values are the highest volume benign source; the Detail column keeps the written data.
+    (DeviceRegistryEvents
+    | where Timestamp >= ago(30d)
+    | where ActionType in~ ("RegistryValueSet", "RegistryKeyCreated")
+    | where RegistryKey contains @"\SYSTEM\CurrentControlSet\Services\"
+    | where RegistryValueName in~ ("ImagePath", "ServiceDll", "FailureCommand")
+    | extend PersistenceType = "ServiceRegistry", Detail = strcat(RegistryKey, " | ", RegistryValueName, " = ", RegistryValueData)),
+    // TaskCache writes cover both creation and update, so review counts per day rather than per event.
+    (DeviceRegistryEvents
+    | where Timestamp >= ago(30d)
+    | where RegistryKey contains @"\Schedule\TaskCache\"
+    | extend PersistenceType = "ScheduledTaskRegistry", Detail = strcat(RegistryKey, " | ", RegistryValueName)),
+    // Startup folder writes are file events, not registry events, so they join the bundle as a file source.
+    (DeviceFileEvents
+    | where Timestamp >= ago(30d)
+    | where ActionType in~ ("FileCreated", "FileRenamed", "FileModified")
+    | where FolderPath contains @"\Start Menu\Programs\Startup"
+    | extend PersistenceType = "StartupFolder", Detail = strcat(FolderPath, " | ", FileName)),
+    // WMI subscription creation is process telemetry; keep the command line in Detail for triage.
+    (DeviceProcessEvents
+    | where Timestamp >= ago(30d)
+    | where ProcessCommandLine matches regex @"(?i)(mofcomp(\.exe)?\b|Register-WmiEvent\b|__EventFilter\b|CommandLineEventConsumer\b|ActiveScriptEventConsumer\b)"
+    | extend PersistenceType = "WmiEventSubscription", Detail = ProcessCommandLine)
+// Union aligns columns by name; each branch already extends PersistenceType and Detail.
 | project Timestamp, DeviceId, DeviceName, PersistenceType, Detail, InitiatingProcessFileName, InitiatingProcessAccountName
+// Summarize per device and day so several mechanisms in one day rank above routine single writes.
 | summarize PersistenceEvents = count(), PersistenceTypes = make_set(PersistenceType), SampleDetail = make_set(Detail, 5) by DeviceId, DeviceName, bin(Timestamp, 1d)
 | where PersistenceTypes contains "RegistryRunKey" or PersistenceTypes contains "ServiceRegistry" or PersistenceTypes contains "ScheduledTaskRegistry" or PersistenceTypes contains "WmiEventSubscription"
 | order by PersistenceEvents desc
@@ -315,18 +359,21 @@ union runkey, svcreg, taskreg, startupfile, wmiproc
 // Classification: Hunting-Only
 // What it catches: schtasks or Register-ScheduledTask runs near a new file in System32 Tasks.
 // MITRE ATT&CK: T1053.005
+// Tuning: Confirm the task file path matches your Windows build; WOW64 task paths differ on 32-bit components.
 // ----------------------------------------------------------------------------
-let StartTime = ago(30d);
-let taskproc = DeviceProcessEvents
-| where Timestamp >= StartTime
+// Stage 1: capture task creation or change command lines with the time and account.
+DeviceProcessEvents
+| where Timestamp >= ago(30d)
 | where ProcessCommandLine matches regex @"(?i)(schtasks(\.exe)?\s+/(create|change)\b|Register-ScheduledTask\b|New-ScheduledTask\b)"
-| project DeviceId, DeviceName, TaskProcessTime = ProcessCreationTime, TaskCommand = ProcessCommandLine, TaskAccount = AccountName;
-let taskfile = DeviceFileEvents
-| where Timestamp >= StartTime
-| where ActionType in~ ("FileCreated", "FileModified", "FileRenamed")
-| where FolderPath contains @"\Windows\System32\Tasks" or FolderPath contains @"\Windows\SysWOW64\Tasks"
-| project DeviceId, TaskFileName = FileName, TaskFilePath = FolderPath, TaskFileTime = Timestamp, TaskFileProcess = InitiatingProcessFileName;
-taskproc
-| join kind=inner taskfile on DeviceId
+| project DeviceId, DeviceName, TaskProcessTime = ProcessCreationTime, TaskCommand = ProcessCommandLine, TaskAccount = AccountName
+// Stage 2: join inline task file writes under the Tasks folders for the same devices.
+| join kind=inner (
+    DeviceFileEvents
+    | where Timestamp >= ago(30d)
+    | where ActionType in~ ("FileCreated", "FileModified", "FileRenamed")
+    | where FolderPath contains @"\Windows\System32\Tasks" or FolderPath contains @"\Windows\SysWOW64\Tasks"
+    | project DeviceId, TaskFileName = FileName, TaskFilePath = FolderPath, TaskFileTime = Timestamp, TaskFileProcess = InitiatingProcessFileName
+) on DeviceId
+// Pair on device and a five minute window; the command and the file write should be close in time.
 | where TaskFileTime >= TaskProcessTime - 5m and TaskFileTime <= TaskProcessTime + 5m
 | project Timestamp = TaskProcessTime, DeviceId, DeviceName, TaskCommand, TaskAccount, TaskFileName, TaskFilePath, TaskFileProcess

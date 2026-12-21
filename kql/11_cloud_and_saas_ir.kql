@@ -1,20 +1,30 @@
 // ============================================================================
+// Microsoft Defender XDR IR KQL Runbook
 // File: 11_cloud_and_saas_ir.kql
 // Domain: Cloud apps, OAuth, admin actions, and SaaS abuse
-// Purpose: Cloud and SaaS incident response hunts for Microsoft Defender XDR
-//          Advanced Hunting.
+// Purpose: Cloud and SaaS incident response hunts for Microsoft Defender XDR Advanced Hunting.
+// Coverage: OAuth app inventory and consent, cloud admin roles, MFA changes, mass downloads, anonymous proxy egress, rare-country access, unusual user agents, collaboration operations, Graph API, policy and audit tampering, key vault, cloud storage, and endpoint alert correlation.
+// Tables: AlertEvidence, CloudAppEvents, CloudAuditEvents, CloudKeyVaultEvents, CloudStorageAggregatedEvents, GraphAPIAuditEvents, OAuthAppInfo
 // Design rules:
-//   - Defender XDR Advanced Hunting tables only, per schema/xdr_tables.json.
-//   - Every query filters on Timestamp with ago() or a StartTime variable.
-//   - One query per block, two blank lines between blocks.
-//   - No containment actions, automatic response logic, or Sentinel tables.
-//   - CustomDetection-Ready queries use one table and no join or union.
-// Classification summary:
-//   CustomDetection-Ready: 6
-//   Hunting-Only: 11
-// Tier summary: T1=1, T2=13, T3=2, T4=1
+//   - Defender XDR Advanced Hunting tables only (schema/xdr_tables.json).
+//   - Every query filters Timestamp first with ago() or datetime().
+//   - One standalone query per block; two blank lines between queries.
+//   - Complex queries carry inline comments explaining stages and thresholds.
+//   - No containment actions or automatic response logic.
+// Classification summary: 6 CustomDetection-Ready, 11 Hunting-Only.
+// Tier summary: T1=1, T2=13, T3=2, T4=1.
+// Sections:
+//   1. OAuth apps, admin roles, and cloud access anomalies
+//   2. Rare geography, SaaS operations, policy, key vault, and storage anomalies
+//   3. Endpoint alert correlation and recent admin review
 // ============================================================================
 
+
+// ============================================================================
+// SECTION 1: OAuth apps, admin roles, and cloud access anomalies
+// Covers: 11.1, 11.2, 11.3, 11.4, 11.5, 11.6
+// Focus: Risky or newly modified OAuth apps, privileged role assignments, MFA changes, mass downloads, and anonymous proxy activity.
+// ============================================================================
 
 // Query 11.1 [Tier 2]: Risky OAuth apps with high privilege or admin consent
 // Classification: Hunting-Only
@@ -95,21 +105,30 @@ CloudAppEvents
 | order by Events desc
 
 
+// ============================================================================
+// SECTION 2: Rare geography, SaaS operations, policy, key vault, and storage anomalies
+// Covers: 11.7, 11.8, 11.9, 11.10, 11.11, 11.12, 11.13, 11.14, 11.15
+// Focus: Low-prevalence location and user-agent behavior plus collaboration, Graph API, policy, key vault, and storage activity.
+// ============================================================================
+
 // Query 11.7 [Tier 3]: Cloud app access from countries rare in the tenant
 // Classification: Hunting-Only
 // What it catches: Cloud app events from countries used by three or fewer accounts in the last 30 days.
 // MITRE ATT&CK: T1078, T1133
 // Tuning: Set the tenant user threshold after reviewing known partner and travel countries.
 // ----------------------------------------------------------------------------
-let StartTime = ago(30d);
-let countryUsers = CloudAppEvents
-    | where Timestamp >= StartTime
-    | where isnotempty(CountryCode)
-    | summarize TenantUsers = dcount(AccountObjectId) by CountryCode;
 CloudAppEvents
-| where Timestamp >= StartTime
+| where Timestamp >= ago(30d)
 | where isnotempty(CountryCode)
-| join kind=inner countryUsers on CountryCode
+// Join on CountryCode to attach the tenant-wide user count to each cloud event.
+| join kind=inner (
+    CloudAppEvents
+    | where Timestamp >= ago(30d)
+    | where isnotempty(CountryCode)
+    // Count distinct accounts per country first; this inline baseline drives the rare-country threshold below.
+    | summarize TenantUsers = dcount(AccountObjectId) by CountryCode
+) on CountryCode
+// Keep country codes used by three or fewer accounts; adjust the threshold after reviewing partner and travel countries.
 | where TenantUsers <= 3
 | project Timestamp, AccountObjectId, AccountDisplayName, Application, ActionType, ObjectName, IPAddress, CountryCode, IsAnonymousProxy, UserAgent, ReportId
 | order by Timestamp desc
@@ -121,15 +140,18 @@ CloudAppEvents
 // MITRE ATT&CK: T1078, T1550.001
 // Tuning: Adjust the tenant pair threshold and exclude automation user agents.
 // ----------------------------------------------------------------------------
-let StartTime = ago(7d);
-let commonPairs = CloudAppEvents
-    | where Timestamp >= StartTime
-    | summarize TenantEvents = count() by UserAgent, Application
-    | where TenantEvents >= 100
-    | project UserAgent, Application;
 CloudAppEvents
-| where Timestamp >= StartTime
-| join kind=leftanti commonPairs on UserAgent, Application
+| where Timestamp >= ago(7d)
+// Left anti join removes known common user agent and application pairs, leaving low-volume combinations for review.
+| join kind=leftanti (
+    CloudAppEvents
+    | where Timestamp >= ago(7d)
+    | summarize TenantEvents = count() by UserAgent, Application
+    // Treat pairs with at least 100 events as the common baseline that should be excluded.
+    | where TenantEvents >= 100
+    | project UserAgent, Application
+) on UserAgent, Application
+// Group remaining rows by pair and account so rare combinations are ranked lowest volume first.
 | summarize Events = count(), Accounts = dcount(AccountObjectId), FirstSeen = min(Timestamp), LastSeen = max(Timestamp), SampleIPs = make_set(IPAddress, 5) by UserAgent, Application, AccountObjectId, AccountDisplayName
 | order by Events asc
 
@@ -226,23 +248,32 @@ CloudAppEvents
 | order by Events asc
 
 
+// ============================================================================
+// SECTION 3: Endpoint alert correlation and recent admin review
+// Covers: 11.16, 11.17
+// Focus: Correlate cloud actions with endpoint alert evidence and review recent administrative operations for follow-up.
+// ============================================================================
+
 // Query 11.16 [Tier 4]: Cloud activity correlated with endpoint alert evidence
 // Classification: Hunting-Only
 // What it catches: Cloud app actions by an account within one hour of an alert that names a device.
 // MITRE ATT&CK: T1078, T1550
 // Tuning: Confirm alert title and device evidence quality; tune the correlation window.
 // ----------------------------------------------------------------------------
-let StartTime = ago(7d);
-let cloud = CloudAppEvents
-    | where Timestamp >= StartTime
-    | where isnotempty(AccountObjectId)
-    | project CloudTime = Timestamp, CloudAccount = AccountObjectId, CloudUser = AccountDisplayName, CloudApp = Application, CloudAction = ActionType, CloudIP = IPAddress, CountryCode, OAuthAppId, CloudObject = ObjectName;
-let evidence = AlertEvidence
-    | where Timestamp >= StartTime
+CloudAppEvents
+| where Timestamp >= ago(7d)
+| where isnotempty(AccountObjectId)
+// Cloud events keep the account object ID for the join and the cloud context fields needed for triage.
+| project CloudTime = Timestamp, CloudAccount = AccountObjectId, CloudUser = AccountDisplayName, CloudApp = Application, CloudAction = ActionType, CloudIP = IPAddress, CountryCode, OAuthAppId, CloudObject = ObjectName
+// Inner join on account object ID correlates cloud events with alerts that name the same account and a device.
+| join kind=inner (
+    AlertEvidence
+    | where Timestamp >= ago(7d)
     | where isnotempty(DeviceName) and isnotempty(AccountObjectId)
-    | project AlertTime = Timestamp, AlertId, Title, DeviceName, AlertAccount = AccountObjectId, AlertIP = RemoteIP;
-cloud
-| join kind=inner evidence on $left.CloudAccount == $right.AlertAccount
+    // Alert evidence keeps the alerted device and account object ID so cloud activity can be linked to it.
+    | project AlertTime = Timestamp, AlertId, Title, DeviceName, AlertAccount = AccountObjectId, AlertIP = RemoteIP
+) on $left.CloudAccount == $right.AlertAccount
+// The one-hour window before or after the alert timestamp limits the correlation to the surrounding incident period.
 | where CloudTime >= AlertTime - 1h and CloudTime <= AlertTime + 1h
 | project CloudTime, AlertTime, AlertId, Title, DeviceName, AccountObjectId = CloudAccount, CloudUser, CloudApp, CloudAction, CloudIP, CountryCode, OAuthAppId, CloudObject, AlertIP
 | order by CloudTime desc

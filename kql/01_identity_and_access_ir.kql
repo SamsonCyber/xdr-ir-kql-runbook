@@ -1,18 +1,31 @@
 // ============================================================================
+// Microsoft Defender XDR IR KQL Runbook
 // File: 01_identity_and_access_ir.kql
 // Domain: Entra ID, identity provider, and authentication
-// Purpose: Identity and access incident response hunts for Microsoft Defender
-//          XDR Advanced Hunting.
+// Purpose: Identity and access incident response hunts for Microsoft Defender XDR Advanced Hunting.
+// Coverage: Failed and sprayed sign-ins, impossible travel, legacy authentication, MFA fatigue and method changes, token and session anomalies, risky, guest, and service principal sign-ins, OAuth consent, domain logons, directory changes, LDAP and SAMR reconnaissance, and identity posture.
+// Tables: AADSignInEventsBeta, AADSpnSignInEventsBeta, CloudAppEvents, IdentityDirectoryEvents, IdentityInfo, IdentityLogonEvents, IdentityQueryEvents
 // Design rules:
-//   - Defender XDR Advanced Hunting tables only, per schema/xdr_tables.json.
-//   - Every query filters on Timestamp with ago() or a StartTime variable.
-//   - One query per block, two blank lines between blocks.
-//   - No containment actions, automatic response logic, or Sentinel tables.
-//   - CustomDetection-Ready queries use one table and no join or union.
-// Classification summary:
-//   CustomDetection-Ready: 12
-//   Hunting-Only: 6
-// Tier summary: T1=2, T2=12, T3=3, T4=1
+//   - Defender XDR Advanced Hunting tables only (schema/xdr_tables.json).
+//   - Every query filters Timestamp first with ago() or datetime().
+//   - One standalone query per block; two blank lines between queries.
+//   - Complex queries carry inline comments explaining stages and thresholds.
+//   - No containment actions or automatic response logic.
+// Classification summary: 12 CustomDetection-Ready, 6 Hunting-Only.
+// Tier summary: T1=2, T2=12, T3=3, T4=1.
+// Sections:
+//   1. Sign-in anomalies and credential attacks
+//   2. Authentication methods, MFA, and session abuse
+//   3. Account and application access risk
+//   4. Domain logons and directory reconnaissance
+//   5. Identity posture summary
+// ============================================================================
+
+
+// ============================================================================
+// SECTION 1: Sign-in anomalies and credential attacks
+// Covers: 1.1, 1.2, 1.3, 1.4, 1.5
+// Focus: Triage failed sign-in volume, password spray, failed-then-success patterns, and geography or velocity anomalies.
 // ============================================================================
 
 
@@ -50,18 +63,21 @@ AADSignInEventsBeta
 // MITRE ATT&CK: T1110.003, T1078
 // Tuning: Review legitimate password-reset and travel patterns before escalating.
 // ----------------------------------------------------------------------------
-let StartTime = ago(7d);
-let failures = AADSignInEventsBeta
-    | where Timestamp >= StartTime
+AADSignInEventsBeta
+| where Timestamp >= ago(7d)
+| where ErrorCode == 0
+// Capture successful sign-ins with session and report context for analyst follow-up.
+| project SuccessTime = Timestamp, AccountUpn, IPAddress, Application, Country, SessionId, ReportId
+// Build a per-account and per-IP failure baseline; five failures filters out ordinary mistyped passwords.
+| join kind=inner (
+    AADSignInEventsBeta
+    | where Timestamp >= ago(7d)
     | where ErrorCode != 0
+    // Record failures per account and IP so the success check stays inside a one-hour window.
     | summarize FailureCount = count(), FirstFailure = min(Timestamp), LastFailure = max(Timestamp) by AccountUpn, IPAddress
-    | where FailureCount >= 5;
-let successes = AADSignInEventsBeta
-    | where Timestamp >= StartTime
-    | where ErrorCode == 0
-    | project SuccessTime = Timestamp, AccountUpn, IPAddress, Application, Country, SessionId, ReportId;
-successes
-| join kind=inner failures on AccountUpn, IPAddress
+    | where FailureCount >= 5
+) on AccountUpn, IPAddress
+// Require the success to occur within one hour after the last failure from that address.
 | where SuccessTime >= LastFailure and SuccessTime <= LastFailure + 1h
 | project SuccessTime, AccountUpn, IPAddress, Application, Country, SessionId, ReportId, FailureCount, FirstFailure, LastFailure
 | order by SuccessTime desc
@@ -87,18 +103,28 @@ AADSignInEventsBeta
 // MITRE ATT&CK: T1078, T1133
 // Tuning: Set the tenant user threshold after reviewing normal travel and partner countries.
 // ----------------------------------------------------------------------------
-let StartTime = ago(30d);
-let countryUsers = AADSignInEventsBeta
-    | where Timestamp >= StartTime
-    | where ErrorCode == 0 and isnotempty(Country)
-    | summarize Users = dcount(AccountUpn) by Country;
 AADSignInEventsBeta
-| where Timestamp >= StartTime
+| where Timestamp >= ago(30d)
 | where ErrorCode == 0 and isnotempty(Country)
-| join kind=inner countryUsers on Country
+// Baseline distinct account counts per country over 30 days, then join each event to that baseline so rare-country hits retain user context.
+| join kind=inner (
+    AADSignInEventsBeta
+    | where Timestamp >= ago(30d)
+    | where ErrorCode == 0 and isnotempty(Country)
+    // Count distinct accounts rather than events so high-volume users do not hide rare countries.
+    | summarize Users = dcount(AccountUpn) by Country
+) on Country
+// Keep countries used by three or fewer accounts; adjust for global teams and partner regions.
 | where Users <= 3
 | project Timestamp, AccountUpn, IPAddress, Country, City, Application, UserAgent, RiskLevelAggregated, ReportId
 | order by Timestamp desc
+
+
+// ============================================================================
+// SECTION 2: Authentication methods, MFA, and session abuse
+// Covers: 1.6, 1.7, 1.8, 1.9
+// Focus: Review legacy authentication, MFA prompt abuse and method changes, and token or session reuse across source IPs.
+// ============================================================================
 
 
 // Query 1.6 [Tier 2]: Legacy authentication and single-factor client sign-ins
@@ -155,6 +181,13 @@ AADSignInEventsBeta
 | order by IPs desc
 
 
+// ============================================================================
+// SECTION 3: Account and application access risk
+// Covers: 1.10, 1.11, 1.12, 1.13
+// Focus: Prioritize risky, guest, and service principal sign-ins plus suspicious OAuth consent and app registration events.
+// ============================================================================
+
+
 // Query 1.10 [Tier 2]: Risky sign-ins reported by Entra ID
 // Classification: CustomDetection-Ready
 // What it catches: Medium and high risk sign-ins with their risk state and source geography.
@@ -207,6 +240,13 @@ CloudAppEvents
 | order by LastSeen desc
 
 
+// ============================================================================
+// SECTION 4: Domain logons and directory reconnaissance
+// Covers: 1.14, 1.15, 1.16, 1.17
+// Focus: Correlate domain logon failures and protocol changes with directory modifications and LDAP or SAMR queries.
+// ============================================================================
+
+
 // Query 1.14 [Tier 3]: Identity logon failures and protocol summary
 // Classification: CustomDetection-Ready
 // What it catches: Domain logon failures grouped by action, protocol, and failure reason.
@@ -214,9 +254,12 @@ CloudAppEvents
 // Tuning: Confirm IdentityLogonEvents ActionType LogonFailed and FailureReason coverage in the portal schema; add service accounts with known protocol-specific failures to a baseline exclusion.
 // ----------------------------------------------------------------------------
 IdentityLogonEvents
+// Restrict to failed domain logons; the FailureReason branch keeps events whose action name differs.
 | where Timestamp >= ago(7d)
 | where ActionType in~ ("LogonFailed") or isnotempty(FailureReason)
+// Group by protocol and application to separate Kerberos, NTLM, and interactive failures.
 | summarize Attempts = count(), Accounts = dcount(AccountName), IPs = dcount(IPAddress), Reasons = make_set(FailureReason, 5), Timestamp = max(Timestamp) by ActionType, Protocol, Application
+// Highest-volume groups point to spraying, stale service credentials, or protocol mismatches.
 | order by Attempts desc
 
 
@@ -254,9 +297,16 @@ IdentityDirectoryEvents
 // ----------------------------------------------------------------------------
 IdentityQueryEvents
 | where Timestamp >= ago(7d)
-| where QueryType has_any ("LDAP", "SAMR", "DNS") or Query contains "admin" or Query contains "objectClass"
+| where Protocol has_any ("LDAP", "SAMR", "DNS") or QueryType in~ ("QueryGroup", "QueryUser", "EnumerateUsers") or Query contains "admin" or Query contains "objectClass"
 | summarize Queries = count(), Targets = dcount(QueryTarget), SourceIPs = dcount(IPAddress), SampleQueries = make_set(Query, 10), FirstSeen = min(Timestamp), LastSeen = max(Timestamp), Timestamp = max(Timestamp) by AccountName, QueryType, Protocol, DeviceName
 | order by Queries desc
+
+
+// ============================================================================
+// SECTION 5: Identity posture summary
+// Covers: 1.18
+// Focus: Summarize directory risk posture with recent failed and risky sign-in counts by criticality and department.
+// ============================================================================
 
 
 // Query 1.18 [Tier 4]: Identity posture and risk summary with recent sign-in behavior
@@ -265,13 +315,17 @@ IdentityQueryEvents
 // MITRE ATT&CK: T1078, T1098
 // Tuning: Treat as an inventory and prioritization report, not a per-event detection.
 // ----------------------------------------------------------------------------
-let StartTime = ago(7d);
-let recentRisk = AADSignInEventsBeta
-    | where Timestamp >= StartTime
-    | where RiskLevelAggregated in (50, 100) or ErrorCode != 0
-    | summarize FailedSignIns = count(), RiskySignIns = countif(RiskLevelAggregated in (50, 100)), LastSeen = max(Timestamp), SourceIPs = make_set(IPAddress, 5) by AccountUpn;
 IdentityInfo
-| join kind=leftouter recentRisk on AccountUpn
+// Keep every directory account, including those with no recent sign-ins, by using a left outer join.
+| join kind=leftouter (
+    AADSignInEventsBeta
+    | where Timestamp >= ago(7d)
+    | where RiskLevelAggregated in (50, 100) or ErrorCode != 0
+    // Summarize recent failed and risky sign-ins per account before enriching the identity inventory.
+    // Count both risky and failed sign-ins so the posture view reflects recent authentication pressure.
+    | summarize FailedSignIns = count(), RiskySignIns = countif(RiskLevelAggregated in (50, 100)), LastSeen = max(Timestamp), SourceIPs = make_set(IPAddress, 5) by AccountUpn
+) on AccountUpn
 | project AccountUpn = $left.AccountUpn, IsAccountEnabled = $left.IsAccountEnabled, RiskLevel = $left.RiskLevel, CriticalityLevel = $left.CriticalityLevel, Department = $left.Department, FailedSignIns, RiskySignIns
+// Roll up by criticality and department so reviewers can prioritize enabled high-risk accounts.
 | summarize Accounts = dcount(AccountUpn), DisabledAccounts = countif(IsAccountEnabled == false), HighRiskAccounts = countif(RiskLevel =~ "high"), EnabledHighRisk = countif(IsAccountEnabled == true and RiskLevel =~ "high"), RiskySignInAccounts = countif(RiskySignIns > 0), FailedSignInAccounts = countif(FailedSignIns > 0) by CriticalityLevel, Department
 | order by HighRiskAccounts desc, Accounts desc

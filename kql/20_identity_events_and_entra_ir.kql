@@ -1,0 +1,223 @@
+// ============================================================================
+// Microsoft Defender XDR IR KQL Runbook
+// File: 20_identity_events_and_entra_ir.kql
+// Domain: Entra ID sign-ins, service principals, identity events, and account posture
+// Purpose: Identity event coverage for Microsoft Defender XDR Advanced Hunting using the EntraIdSignInEvents, EntraIdSpnSignInEvents, IdentityEvents, and IdentityAccountInfo tables.
+// Coverage: Failed, risky, guest, external, unmanaged-device, multi-IP session, and unusual-client sign-ins, successful sign-ins after failures, service principal failures and workload outliers, identity event failures and reconnaissance or high-risk actions, and accounts without MFA or with criticality, guest, linked, disabled, or deleted posture.
+// Tables: EntraIdSignInEvents, EntraIdSpnSignInEvents, IdentityEvents, IdentityAccountInfo
+// Design rules:
+//   - Defender XDR Advanced Hunting tables only (schema/xdr_tables.json).
+//   - Every query filters Timestamp first with ago() or datetime().
+//   - One standalone query per block; two blank lines between queries.
+//   - No let declarations; all literals, time windows, and filters are inline.
+//   - Complex queries carry inline comments explaining stages and thresholds.
+//   - No containment actions or automatic response logic.
+//   - CustomDetection-Ready queries use one table with no join or union.
+// Classification summary: 8 CustomDetection-Ready, 4 Hunting-Only.
+// Tier summary: T1=2, T2=8, T3=2, T4=0.
+// Sections:
+//   1. Failed sign-ins, trust exceptions, and MFA gaps
+//   2. Risky sessions, unusual clients, and service principal failures
+//   3. Service principal outliers, identity event risk, and account posture
+// ============================================================================
+
+
+// ============================================================================
+// SECTION 1: Failed sign-ins, trust exceptions, and MFA gaps
+// Covers: 20.1, 20.2, 20.3, 20.4
+// Focus: First-pass triage of failure spikes, guest or external and unmanaged-device access, successful sign-ins after failures, and accounts with missing MFA enrollment.
+// ============================================================================
+
+// ----------------------------------------------------------------------------
+// Query 20.1 [Tier 1]: Failed sign-in spikes by account, source IP, and application
+// Classification: CustomDetection-Ready
+// What it catches: Account, source IP, and application combinations with repeated failed sign-ins in the last seven days.
+// MITRE ATT&CK: T1110.003, T1078.004
+// Tuning: Raise the failure threshold for shared egress IPs, VPN concentrators, and service accounts with stale credentials.
+// ----------------------------------------------------------------------------
+EntraIdSignInEvents
+| where Timestamp >= ago(7d)
+| where ErrorCode != 0
+| summarize Failures = count(), FirstSeen = min(Timestamp), LastSeen = max(Timestamp), Timestamp = max(Timestamp) by AccountObjectId, AccountUpn, IPAddress, Application
+| where Failures >= 10
+| order by Failures desc
+
+
+// ----------------------------------------------------------------------------
+// Query 20.2 [Tier 1]: Guest, external, and unmanaged-device sign-ins
+// Classification: CustomDetection-Ready
+// What it catches: Successful sign-ins by guest or external users and sign-ins from unmanaged or noncompliant devices.
+// MITRE ATT&CK: T1078.004
+// Tuning: Confirm approved guest collaboration and bring-your-own-device flows; some unmanaged-device fields are unset for non-device scenarios.
+// ----------------------------------------------------------------------------
+EntraIdSignInEvents
+| where Timestamp >= ago(7d)
+| where ErrorCode == 0
+| where IsGuestUser == true or IsExternalUser == 1 or IsManaged == 0 or IsCompliant == 0
+| project Timestamp, AccountObjectId, AccountUpn, AccountDisplayName, IsGuestUser, IsExternalUser, IsManaged, IsCompliant, DeviceTrustType, DeviceName, Application, ResourceDisplayName, IPAddress, Country, ClientAppUsed, AuthenticationRequirement, ConditionalAccessStatus
+| order by Timestamp desc
+
+
+// ----------------------------------------------------------------------------
+// Query 20.3 [Tier 2]: Successful sign-in after repeated failures from the same source
+// Classification: CustomDetection-Ready
+// What it catches: Account, source IP, and application combinations with repeated failures followed by at least one success in the same seven-day window.
+// MITRE ATT&CK: T1110.003, T1078.004
+// Tuning: Require a higher failure count for shared egress IPs; review password resets, saved credentials, and travel before escalating.
+// ----------------------------------------------------------------------------
+EntraIdSignInEvents
+| where Timestamp >= ago(7d)
+| summarize Failures = countif(ErrorCode != 0), Successes = countif(ErrorCode == 0), FirstSeen = min(Timestamp), LastSeen = max(Timestamp), Timestamp = max(Timestamp) by AccountObjectId, AccountUpn, IPAddress, Application
+| where Failures >= 3 and Successes >= 1
+| order by Failures desc
+
+
+// ----------------------------------------------------------------------------
+// Query 20.4 [Tier 2]: Enabled users without enrolled MFA or authentication method
+// Classification: Hunting-Only
+// What it catches: Latest directory inventory rows for enabled user accounts with empty EnrolledMfas or a missing AuthenticationMethod.
+// MITRE ATT&CK: T1078.004
+// Tuning: IdentityAccountInfo is a posture inventory, not a per-event detection; confirm federated, hybrid, and break-glass exceptions before reporting gaps.
+// ----------------------------------------------------------------------------
+IdentityAccountInfo
+| where Timestamp >= ago(7d)
+| summarize arg_max(Timestamp, *) by SourceProviderAccountId, AccountUpn
+| where Type =~ "User" and AccountStatus =~ "Enabled"
+| where isnull(EnrolledMfas) or array_length(EnrolledMfas) == 0 or isempty(AuthenticationMethod)
+| project Timestamp, AccountUpn, DisplayName, EmailAddress, AccountStatus, AuthenticationMethod, EnrolledMfas, CriticalityLevel, TenantMembershipType, AssignedRoles, EligibleRoles, SourceProvider, SourceProviderRiskLevel
+| order by CriticalityLevel desc
+
+
+// ============================================================================
+// SECTION 2: Risky sessions, unusual clients, and service principal failures
+// Covers: 20.5, 20.6, 20.7, 20.8
+// Focus: Identify risky sign-in context, sessions spanning multiple IPs or countries, scripted or headless client user agents, and repeated service principal failures.
+// ============================================================================
+
+// ----------------------------------------------------------------------------
+// Query 20.5 [Tier 2]: Medium or high aggregated risk sign-ins and at-risk accounts
+// Classification: CustomDetection-Ready
+// What it catches: Sign-ins with medium or high aggregated risk or a user risk state of at risk or confirmed compromised.
+// MITRE ATT&CK: T1078.004, T1078
+// Tuning: Risk levels depend on Entra ID P1 or P2 and tenant risk policies; confirm RiskState codes 4 and 5 before enabling.
+// ----------------------------------------------------------------------------
+EntraIdSignInEvents
+| where Timestamp >= ago(7d)
+| where RiskLevelAggregated >= 50 or RiskState in (4, 5)
+| project Timestamp, ReportId, AccountObjectId, AccountUpn, IPAddress, Country, Application, ResourceDisplayName, RiskLevelAggregated, RiskLevelDuringSignIn, RiskState, RiskEventTypes, ErrorCode, ClientAppUsed, DeviceName
+| order by Timestamp desc
+
+
+// ----------------------------------------------------------------------------
+// Query 20.6 [Tier 2]: Session identifiers used from multiple IPs or countries
+// Classification: CustomDetection-Ready
+// What it catches: Successful sign-in sessions that appear from at least two source IPs or countries within seven days.
+// MITRE ATT&CK: T1550.004, T1539
+// Tuning: Mobile networks, VPNs, and proxies can rotate IPs; require country spread or correlate with token issuer and device before escalating.
+// ----------------------------------------------------------------------------
+EntraIdSignInEvents
+| where Timestamp >= ago(7d)
+| where ErrorCode == 0 and isnotempty(SessionId)
+| summarize IPCount = dcount(IPAddress), CountryCount = dcount(Country), EventCount = count(), IPs = make_set(IPAddress, 10), Countries = make_set(Country, 10), FirstSeen = min(Timestamp), LastSeen = max(Timestamp), Timestamp = max(Timestamp) by AccountObjectId, AccountUpn, SessionId
+| where IPCount >= 2 or CountryCount >= 2
+| order by CountryCount desc, IPCount desc
+
+
+// ----------------------------------------------------------------------------
+// Query 20.7 [Tier 2]: Scripted, headless, or uncommon client user agents
+// Classification: CustomDetection-Ready
+// What it catches: Successful sign-ins with scripted HTTP, headless browser, or command-line client user agents.
+// MITRE ATT&CK: T1078.004
+// Tuning: Scripted clients may be sanctioned automation; match expected user agents, application IDs, and service accounts before alerting.
+// ----------------------------------------------------------------------------
+EntraIdSignInEvents
+| where Timestamp >= ago(7d)
+| where ErrorCode == 0
+| where UserAgent matches regex @"(?i)(python-requests|python-urllib|curl/|wget/|powershell|go-http-client|libwww-perl|okhttp|axios|node-fetch|headlesschrome|headless|phantomjs|selenium|playwright|java/)"
+| project Timestamp, ReportId, AccountObjectId, AccountUpn, Application, ResourceDisplayName, ClientAppUsed, Browser, UserAgent, IPAddress, Country, AuthenticationRequirement, ConditionalAccessStatus
+| order by Timestamp desc
+
+
+// ----------------------------------------------------------------------------
+// Query 20.8 [Tier 2]: Service principal sign-in failures by source and resource
+// Classification: CustomDetection-Ready
+// What it catches: Service principal or application sign-in failures repeated from the same IP and country in the last seven days.
+// MITRE ATT&CK: T1110.003, T1078.004
+// Tuning: Raise the threshold for workload identities that call flaky resources; check expired secrets and certificates first.
+// ----------------------------------------------------------------------------
+EntraIdSpnSignInEvents
+| where Timestamp >= ago(7d)
+| where ErrorCode != 0
+| summarize Failures = count(), UserAgentCount = dcount(UserAgent), FirstSeen = min(Timestamp), LastSeen = max(Timestamp), Timestamp = max(Timestamp) by ServicePrincipalId, ServicePrincipalName, Application, ResourceDisplayName, IPAddress, Country
+| where Failures >= 5
+| order by Failures desc
+
+
+// ============================================================================
+// SECTION 3: Service principal outliers, identity event risk, and account posture
+// Covers: 20.9, 20.10, 20.11, 20.12
+// Focus: Review workload identity outliers, identity event failures, reconnaissance or high-risk action patterns, and high-value or dormant account posture.
+// ============================================================================
+
+// ----------------------------------------------------------------------------
+// Query 20.9 [Tier 3]: Managed identity and confidential client outlier review
+// Classification: Hunting-Only
+// What it catches: Managed identity or confidential client sign-ins whose principals span multiple countries, many IPs, or repeated failures.
+// MITRE ATT&CK: T1078.004, T1550.001
+// Tuning: Outlier thresholds depend on workload architecture; confirm expected Azure egress ranges, user agents, and resource audiences per service principal.
+// ----------------------------------------------------------------------------
+EntraIdSpnSignInEvents
+| where Timestamp >= ago(7d)
+| where IsManagedIdentity == true or IsConfidentialClient == true
+// Managed identity and confidential client traffic should stay on a narrow set of egress IPs and resource audiences.
+// Review principals that spread across countries, accumulate many IPs or agents, or fail repeatedly.
+| summarize Events = count(), Failures = countif(ErrorCode != 0), IPCount = dcount(IPAddress), CountryCount = dcount(Country), UserAgentCount = dcount(UserAgent), IPs = make_set(IPAddress, 10), Countries = make_set(Country, 10), UserAgents = make_set(UserAgent, 5), Timestamp = max(Timestamp) by ServicePrincipalId, ServicePrincipalName, Application, ResourceDisplayName
+| where CountryCount >= 2 or IPCount >= 10 or Failures >= 5
+| order by CountryCount desc, IPCount desc
+
+
+// ----------------------------------------------------------------------------
+// Query 20.10 [Tier 2]: Failed identity actions by account, source, and action type
+// Classification: CustomDetection-Ready
+// What it catches: Identity events with a failure result or failure reason repeated for an account, action type, application, and source IP.
+// MITRE ATT&CK: T1078.004, T1098
+// Tuning: ActionResult values are source-application specific; confirm the success vocabulary and expected failures for each connected identity provider.
+// ----------------------------------------------------------------------------
+IdentityEvents
+| where Timestamp >= ago(7d)
+| where isnotempty(ActionFailureReason) or ActionResult !in~ ("Success", "Succeeded", "Allowed", "Completed")
+| summarize Failures = count(), Reasons = make_set(ActionFailureReason, 3), FirstSeen = min(Timestamp), LastSeen = max(Timestamp), Timestamp = max(Timestamp) by AccountId, AccountUpn, ActionType, ActionResult, Application, IPAddress
+| where Failures >= 3
+| order by Failures desc
+
+
+// ----------------------------------------------------------------------------
+// Query 20.11 [Tier 3]: Reconnaissance-like or high-risk identity action types
+// Classification: Hunting-Only
+// What it catches: Identity events whose ActionType matches directory discovery verbs or high-risk role, credential, consent, authentication, or policy changes.
+// MITRE ATT&CK: T1087.004, T1098, T1556
+// Tuning: ActionType is the raw provider value; verify these regex terms against the tenant source application and pin exact values after review.
+// ----------------------------------------------------------------------------
+IdentityEvents
+| where Timestamp >= ago(7d)
+// Discovery verbs catch directory search, list, read, and enumeration activity in provider-native action names.
+// Change verbs catch role, membership, consent, credential, MFA, password, policy, disable, and delete activity for review.
+| where ActionType matches regex @"(?i)(search|query|list|enumerat|discover|lookup|read|whoami|ldap|samr|recon)" or ActionType matches regex @"(?i)(role|member|consent|permission|credential|secret|token|mfa|authentication|password|disable|delete|remove|policy)"
+| project Timestamp, ReportId, AccountId, AccountUpn, AccountType, ActionType, ActionResult, ActionFailureReason, Application, IPAddress, UserAgent, TargetObjects
+| order by Timestamp desc
+
+
+// ----------------------------------------------------------------------------
+// Query 20.12 [Tier 2]: High-criticality, guest, linked, disabled, or deleted accounts
+// Classification: Hunting-Only
+// What it catches: Latest directory inventory rows for accounts that are high criticality, guest members, linked to another identity, or disabled or deleted (dormant).
+// MITRE ATT&CK: T1078.004
+// Tuning: IdentityAccountInfo has no last sign-in field, so disabled or deleted AccountStatus is used as the dormant indicator; adjust the CriticalityLevel cutoff to the tenant scale.
+// ----------------------------------------------------------------------------
+IdentityAccountInfo
+| where Timestamp >= ago(7d)
+| summarize arg_max(Timestamp, *) by SourceProviderAccountId, AccountUpn
+| extend HighCriticality = CriticalityLevel >= 3, GuestOrExternal = TenantMembershipType =~ "Guest", LinkedIdentity = isnotempty(IdentityId), DormantOrDisabled = AccountStatus in~ ("Disabled", "Deleted")
+| where HighCriticality or GuestOrExternal or LinkedIdentity or DormantOrDisabled
+| project Timestamp, AccountUpn, DisplayName, EmailAddress, AccountStatus, CriticalityLevel, TenantMembershipType, Type, IdentityId, IdentityLinkType, IdentityLinkBy, IdentityLinkReason, AuthenticationMethod, EnrolledMfas, AssignedRoles, EligibleRoles, CreatedDateTime, DeletedDateTime, SourceProvider, SourceProviderRiskLevel
+| order by CriticalityLevel desc

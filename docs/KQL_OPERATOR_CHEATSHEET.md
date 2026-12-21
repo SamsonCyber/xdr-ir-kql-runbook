@@ -8,12 +8,14 @@ Microsoft Defender XDR Advanced Hunting tables documented in
 Rules that apply to every snippet below:
 
 - Filter `Timestamp` on every table source before joins, unions, or aggregation.
+- Do not use `let` declarations. Every query is table-first with inline time filters, literals, arrays, and parenthesized inline subqueries.
 - Stay inside the Defender XDR schema. Do not use Sentinel-only tables such as
   `SecurityAlert`, `SecurityEvent`, `SigninLogs`, `OfficeActivity`, or `Syslog`.
 - ASCII only. No em dashes or en dashes in comments or query text.
 - Query IDs are unique across the library. Query `N.M` lives in file `NN_*.kql`.
 - Run `python scripts/validate_kql.py --quiet` before treating a query as done.
-  The validator is a static linter, not a live Advanced Hunting test.
+  The validator is a static linter, not a live Advanced Hunting test, and it
+  rejects any `let` declaration with `LET_DISALLOWED`.
 
 ## 1. Basic Query Shape
 
@@ -48,7 +50,7 @@ Operator order matters:
 | `==` | Exact equality, case-sensitive for strings | Works for numbers, GUIDs, booleans |
 | `=~` | Equality, case-insensitive for strings | Use for names and paths where case varies |
 | `!=` | Inequality, case-sensitive | Use `not(Column =~ "x")` for case-insensitive not-equal |
-| `in (a, b)` | Membership, case-sensitive | List or dynamic array variable |
+| `in (a, b)` | Membership, case-sensitive | Inline list or inline array literal |
 | `in~ (a, b)` | Membership, case-insensitive | Preferred for product and process names |
 | `!in (a, b)` | Not in list | Combine with types carefully |
 | `!in~ (a, b)` | Not in list, case-insensitive | Common for allowlist exclusions |
@@ -56,7 +58,7 @@ Operator order matters:
 | `contains_cs` | Substring match, case-sensitive | Rarely needed |
 | `startswith` / `endswith` | Prefix or suffix, case-insensitive | `startswith_cs` / `endswith_cs` for exact case |
 | `has` | Whole-term match | Terms split on non-alphanumeric characters |
-| `has_any` | Any listed term matches | Accepts a dynamic array variable |
+| `has_any` | Any listed term matches | Accepts an inline `dynamic([...])` array |
 | `matches regex` | Regex match | Case-sensitive by default; add `(?i)` |
 | `between (a .. b)` | Inclusive range | Works for datetime, numbers, strings |
 | `isnull` / `isnotnull` | Null test | Distinct from empty string |
@@ -156,14 +158,13 @@ AlertEvidence
 | `datetime(2026-12-01T00:00:00Z)` | Fixed incident window |
 | `bin(Timestamp, 5m)` | Time bucketing for rates and beacon checks |
 | `datetime_diff("second", Later, Earlier)` | Interval or duration |
-| `let StartTime = ago(7d);` | One lookback shared by every table source |
+| `Timestamp >= ago(7d)` | Inline lookback repeated on each table source |
 
-Rolling lookback with a shared start time:
+Rolling lookback with inline `ago()` on the table source:
 
 ```kql
-let StartTime = ago(7d);
 DeviceNetworkEvents
-| where Timestamp >= StartTime
+| where Timestamp >= ago(7d)
 | where ActionType == "ConnectionSuccess"
 | summarize Connections = count() by bin(Timestamp, 1h), DeviceId
 | order by Connections desc
@@ -173,10 +174,8 @@ Fixed incident window. Use UTC. Query 17.3 uses this shape for a process
 tree:
 
 ```kql
-let incidentStart = datetime(2026-12-01T00:00:00Z);
-let incidentEnd = datetime(2026-12-02T00:00:00Z);
 DeviceProcessEvents
-| where Timestamp between (incidentStart .. incidentEnd)
+| where Timestamp between (datetime(2026-12-01T00:00:00Z) .. datetime(2026-12-02T00:00:00Z))
 | project Timestamp, DeviceId, DeviceName, AccountName, FileName, ProcessCommandLine, ProcessUniqueId, InitiatingProcessUniqueId
 | order by Timestamp asc
 ```
@@ -184,9 +183,8 @@ DeviceProcessEvents
 Interval arithmetic:
 
 ```kql
-let StartTime = ago(7d);
 DeviceNetworkEvents
-| where Timestamp >= StartTime
+| where Timestamp >= ago(7d)
 | where ActionType == "ConnectionSuccess"
 | project Timestamp, DeviceId, RemoteIP
 | order by DeviceId, RemoteIP, Timestamp asc
@@ -206,8 +204,9 @@ Notes:
   incident, and label the window in the query text.
 - `ago(1d)` is valid. Do not use fractional days where an hour value is
   clearer: `ago(12h)`.
-- For Custom Detections, remove `let StartTime` and the fixed window. The
-  rule editor owns lookback.
+- For Custom Detections, the rule editor owns lookback. Queries already use
+  inline `ago()` or `datetime()` filters; adjust or remove the inline window
+  when the rule frequency differs.
 
 ## 4. Shaping the Result Set
 
@@ -246,9 +245,8 @@ column names do not receive numeric suffixes.
 
 ```kql
 // Rare parent-child pairs across the fleet. Adapted from Query 16.9.
-let StartTime = ago(7d);
 DeviceProcessEvents
-| where Timestamp >= StartTime
+| where Timestamp >= ago(7d)
 | where ActionType == "ProcessCreated"
 | where isnotempty(InitiatingProcessFileName) and isnotempty(FileName)
 | summarize EventCount = count(), DeviceCount = dcount(DeviceId), FirstSeen = min(Timestamp), LastSeen = max(Timestamp), SampleCommandLine = any(ProcessCommandLine), SampleDevice = any(DeviceName) by ParentProcess = InitiatingProcessFileName, ChildProcess = FileName
@@ -311,40 +309,44 @@ Same-named keys use a comma-separated list:
 
 ```kql
 // Three-stage chain by device and process lineage. Adapted from Query 16.1.
-let StartTime = ago(7d);
-let suspiciousLaunch = DeviceProcessEvents
-| where Timestamp >= StartTime
+DeviceProcessEvents
+| where Timestamp >= ago(7d)
 | where ActionType == "ProcessCreated"
 | where FileName in~ ("powershell.exe", "pwsh.exe", "cmd.exe", "mshta.exe", "rundll32.exe", "regsvr32.exe")
-| project DeviceId, DeviceName, LaunchTime = Timestamp, ProcessUniqueId, LaunchProcess = FileName, ProcessCommandLine;
-let outbound = DeviceNetworkEvents
-| where Timestamp >= StartTime
-| where ActionType == "ConnectionSuccess"
-| where isnotempty(RemoteIP)
-| project DeviceId, ProcessUniqueId = InitiatingProcessUniqueId, NetworkTime = Timestamp, RemoteIP, RemotePort, RemoteUrl;
-let fileWrites = DeviceFileEvents
-| where Timestamp >= StartTime
-| where ActionType == "FileCreated"
-| project DeviceId, ProcessUniqueId = InitiatingProcessUniqueId, FileTime = Timestamp, DroppedFileName = FileName, FolderPath;
-suspiciousLaunch
-| join kind=inner (outbound) on DeviceId, ProcessUniqueId
-| join kind=inner (fileWrites) on DeviceId, ProcessUniqueId
+| project DeviceId, DeviceName, LaunchTime = Timestamp, ProcessUniqueId, LaunchProcess = FileName, ProcessCommandLine
+// Stage 2: public outbound connections from the launched process lineage.
+| join kind=inner (
+    DeviceNetworkEvents
+    | where Timestamp >= ago(7d)
+    | where ActionType == "ConnectionSuccess"
+    | where isnotempty(RemoteIP)
+    | project DeviceId, ProcessUniqueId = InitiatingProcessUniqueId, NetworkTime = Timestamp, RemoteIP, RemotePort, RemoteUrl
+) on DeviceId, ProcessUniqueId
+// Stage 3: file creation by the same process lineage.
+| join kind=inner (
+    DeviceFileEvents
+    | where Timestamp >= ago(7d)
+    | where ActionType == "FileCreated"
+    | project DeviceId, ProcessUniqueId = InitiatingProcessUniqueId, FileTime = Timestamp, DroppedFileName = FileName, FolderPath
+) on DeviceId, ProcessUniqueId
+// Tuning: require the network and file stages to follow the launch, not precede it.
 | where NetworkTime >= LaunchTime and FileTime >= LaunchTime
-| project LaunchTime, DeviceName, LaunchProcess, ProcessCommandLine, NetworkTime, RemoteIP, RemotePort, RemoteUrl, FileTime, DroppedFileName, FolderPath
+| project Timestamp = LaunchTime, DeviceName, LaunchProcess, ProcessCommandLine, NetworkTime, RemoteIP, RemotePort, RemoteUrl, FileTime, DroppedFileName, FolderPath
+| order by Timestamp desc
 ```
 
 Different-named keys use `$left` and `$right`:
 
 ```kql
 // Child process expansion by lineage. Pattern from Query 17.3.
-let StartTime = ago(7d);
-let root = DeviceProcessEvents
-| where Timestamp >= StartTime
-| where ProcessUniqueId =~ "PASTE_PROCESS_UNIQUE_ID"
-| project DeviceId, RootUniqueId = ProcessUniqueId;
 DeviceProcessEvents
-| where Timestamp >= StartTime
-| join kind=inner (root) on $left.InitiatingProcessUniqueId == $right.RootUniqueId
+| where Timestamp >= ago(7d)
+| join kind=inner (
+    DeviceProcessEvents
+    | where Timestamp >= ago(7d)
+    | where ProcessUniqueId =~ "PASTE_PROCESS_UNIQUE_ID"
+    | project ParentUniqueId = ProcessUniqueId
+) on $left.InitiatingProcessUniqueId == $right.ParentUniqueId
 | project Timestamp, DeviceId, DeviceName, AccountName, FileName, ProcessCommandLine, ProcessUniqueId, InitiatingProcessUniqueId
 ```
 
@@ -355,18 +357,17 @@ KQL joins do not carry time semantics. Join on the entity key, then apply a
 16.1, 16.2, 16.3, 16.5, and 16.11.
 
 ```kql
-let StartTime = ago(7d);
-let logons = DeviceLogonEvents
-| where Timestamp >= StartTime
+DeviceLogonEvents
+| where Timestamp >= ago(7d)
 | where ActionType == "LogonSuccess"
 | where LogonType matches regex @"(?i)^(network|remote)"
-| project DeviceId, TargetDevice = DeviceName, LogonTime = Timestamp, AccountName, SourceIP = RemoteIP;
-let spawned = DeviceProcessEvents
-| where Timestamp >= StartTime
-| where ActionType == "ProcessCreated"
-| project DeviceId, ProcTime = Timestamp, AccountName, SpawnedProcess = FileName, ProcessCommandLine;
-logons
-| join kind=inner (spawned) on DeviceId, AccountName
+| project DeviceId, TargetDevice = DeviceName, LogonTime = Timestamp, AccountName, SourceIP = RemoteIP
+| join kind=inner (
+    DeviceProcessEvents
+    | where Timestamp >= ago(7d)
+    | where ActionType == "ProcessCreated"
+    | project DeviceId, ProcTime = Timestamp, AccountName, SpawnedProcess = FileName, ProcessCommandLine
+) on DeviceId, AccountName
 | where ProcTime between (LogonTime .. LogonTime + 10m)
 | project LogonTime, ProcTime, TargetDevice, AccountName, SourceIP, SpawnedProcess, ProcessCommandLine
 ```
@@ -378,20 +379,19 @@ validation against a historical baseline.
 
 ```kql
 // First-seen process name per device in the last 24 hours. Adapted from Query 16.8.
-let StartTime = ago(30d);
-let RecentStart = ago(24h);
-let history = DeviceProcessEvents
-| where Timestamp >= StartTime and Timestamp < RecentStart
+DeviceProcessEvents
+| where Timestamp >= ago(24h)
 | where ActionType == "ProcessCreated"
 | where isnotempty(FileName)
-| summarize PreviousCount = count() by DeviceId, FileName;
-let recent = DeviceProcessEvents
-| where Timestamp >= RecentStart
-| where ActionType == "ProcessCreated"
-| where isnotempty(FileName)
-| summarize RecentCount = count(), FirstSeen = min(Timestamp), SampleCommandLine = any(ProcessCommandLine), SampleParent = any(InitiatingProcessFileName) by DeviceId, DeviceName, FileName;
-recent
-| join kind=leftanti (history) on DeviceId, FileName
+| summarize RecentCount = count(), FirstSeen = min(Timestamp), SampleCommandLine = any(ProcessCommandLine), SampleParent = any(InitiatingProcessFileName) by DeviceId, DeviceName, FileName
+// Leftanti removes process names already seen on the device during the 29-day baseline.
+| join kind=leftanti (
+    DeviceProcessEvents
+    | where Timestamp >= ago(30d) and Timestamp < ago(24h)
+    | where ActionType == "ProcessCreated"
+    | where isnotempty(FileName)
+    | summarize PreviousCount = count() by DeviceId, FileName
+) on DeviceId, FileName
 | order by RecentCount desc
 ```
 
@@ -402,12 +402,13 @@ column naming the source table. Tables with different columns get nulls for
 missing columns.
 
 ```kql
-let StartTime = ago(7d);
 union withsource = TableName
-    DeviceProcessEvents,
-    DeviceNetworkEvents,
-    DeviceFileEvents
-| where Timestamp >= StartTime
+    (DeviceProcessEvents
+    | where Timestamp >= ago(7d)),
+    (DeviceNetworkEvents
+    | where Timestamp >= ago(7d)),
+    (DeviceFileEvents
+    | where Timestamp >= ago(7d))
 | summarize Events = count(), Devices = dcount(DeviceId) by TableName
 | order by Events desc
 ```
@@ -416,14 +417,13 @@ When unioning subqueries, project the same columns in the same order in each
 branch so the result is predictable.
 
 ```kql
-let StartTime = ago(7d);
-let proc = DeviceProcessEvents
-| where Timestamp >= StartTime
-| project Timestamp, TableName = "DeviceProcessEvents", DeviceId, DeviceName, Detail = ProcessCommandLine;
-let net = DeviceNetworkEvents
-| where Timestamp >= StartTime
-| project Timestamp, TableName = "DeviceNetworkEvents", DeviceId, DeviceName, Detail = strcat(RemoteIP, ":", tostring(RemotePort));
-union proc, net
+union
+    (DeviceProcessEvents
+    | where Timestamp >= ago(7d)
+    | project Timestamp, TableName = "DeviceProcessEvents", DeviceId, DeviceName, Detail = ProcessCommandLine),
+    (DeviceNetworkEvents
+    | where Timestamp >= ago(7d)
+    | project Timestamp, TableName = "DeviceNetworkEvents", DeviceId, DeviceName, Detail = strcat(RemoteIP, ":", tostring(RemotePort)))
 | order by Timestamp desc
 ```
 
@@ -435,9 +435,8 @@ row belongs to the same entity group before computing the interval.
 
 ```kql
 // Regular interval connection analysis. From Query 6.6.
-let StartTime = ago(7d);
 DeviceNetworkEvents
-| where Timestamp >= StartTime and ActionType == "ConnectionSuccess" and isnotempty(RemoteIP)
+| where Timestamp >= ago(7d) and ActionType == "ConnectionSuccess" and isnotempty(RemoteIP)
 | order by DeviceId, InitiatingProcessFileName, RemoteIP, RemotePort, Timestamp asc
 | serialize
 | extend PrevTime = prev(Timestamp), PrevDevice = prev(DeviceId), PrevProcess = prev(InitiatingProcessFileName), PrevIP = prev(RemoteIP), PrevPort = prev(RemotePort)
@@ -453,73 +452,63 @@ new group would compute an interval against the last row of the prior group.
 
 ## 6. Advanced Patterns
 
-### let bindings
+### Inline table-first patterns
 
-`let` names a scalar or a tabular expression. Scalar `let` values are
-evaluated once. Tabular `let` expressions are inlined at each reference
-unless materialized.
+Every query starts with a table expression. Time windows, IDs, lists, and helper tables are inline. Do not declare `let` variables; the validator rejects them with `LET_DISALLOWED`.
 
 ```kql
-let StartTime = ago(7d);
-let targetDeviceId = "PASTE_DEVICE_ID";
-let proc = DeviceProcessEvents
-| where Timestamp >= StartTime
-| where DeviceId =~ targetDeviceId;
-let net = DeviceNetworkEvents
-| where Timestamp >= StartTime
-| where DeviceId =~ targetDeviceId;
-proc
+// Inline parameter values and an inline helper subquery.
+DeviceProcessEvents
+| where Timestamp >= ago(7d)
+| where DeviceId =~ "PASTE_DEVICE_ID"
 | summarize ProcessCount = count(), ProcessNames = make_set(FileName, 10) by DeviceId, DeviceName
-| join kind=leftouter (net | summarize NetworkCount = count() by DeviceId) on DeviceId
+| join kind=leftouter (
+    DeviceNetworkEvents
+    | where Timestamp >= ago(7d)
+    | where DeviceId =~ "PASTE_DEVICE_ID"
+    | summarize NetworkCount = count() by DeviceId
+) on DeviceId
 ```
 
-Parameter variables for incident windows and IDs are common in files 15, 16,
-and 17. Keep placeholder names obvious and set them before running.
+Incident windows, IDs, and indicator lists are inline literals repeated at each use. Replace every placeholder before running. Use parenthesized inline subqueries in `join`, `union`, and `toscalar()` positions.
 
-### materialize()
+### Repeated inline subqueries
 
-`materialize()` evaluates a tabular expression once and keeps the result for
-the remainder of the query. Use it when a `let` subquery is referenced more
-than once in a large join or union.
+The library does not use `materialize()` or `let` helpers. When a subquery is needed in more than one branch, repeat the inline expression or use a parenthesized `union` of branches.
 
 ```kql
-// Alert scope reused by several pivots. Pattern from Query 16.12.
-let StartTime = ago(30d);
-let alertScope = materialize(
-    AlertInfo
-    | where Timestamp >= StartTime
-    | where Severity in~ ("High", "Medium")
-    | project AlertId, AlertTitle = Title, Severity, Category
-);
-let alertDevices = alertScope
-| join kind=inner (AlertEvidence | where Timestamp >= StartTime | project AlertId, DeviceId, DeviceName, AccountUpn) on AlertId
+// Alert scope repeated inline for the process pivot. Pattern from Query 16.12.
+AlertInfo
+| where Timestamp >= ago(30d)
+| where Severity in~ ("High", "Medium")
+| project AlertId, AlertTitle = Title, Severity, Category
+| join kind=inner (
+    AlertEvidence
+    | where Timestamp >= ago(30d)
+    | project AlertId, DeviceId, DeviceName, AccountUpn
+) on AlertId
 | where isnotempty(DeviceId)
-| project AlertId, AlertTitle, Severity, DeviceId, DeviceName, AccountUpn;
-alertDevices
+| join kind=inner (
+    DeviceProcessEvents
+    | where Timestamp >= ago(30d)
+    | project DeviceId, TelemetryTime = Timestamp, ProcName = FileName
+) on DeviceId
 | summarize Alerts = dcount(AlertId) by DeviceId, DeviceName
 | order by Alerts desc
 ```
 
-The repository validator emits an `ADVANCED_OP` warning for `materialize`,
-`externaldata`, and `evaluate`. Treat that warning as a prompt to verify
-tenant support. Do not put `materialize()` in a CustomDetection-Ready query
-or in a Custom Detection rule. Custom Detections are single-table and cannot
-use joins, unions, `externaldata`, or `evaluate`.
+The validator emits an `ADVANCED_OP` warning for `materialize()`, `externaldata`, and `evaluate`. Do not use `materialize()` in a CustomDetection-Ready query or in a Custom Detection rule. Custom Detections are single-table and cannot use joins, unions, `externaldata`, or `evaluate`.
 
 ### Dynamic arrays
 
-A dynamic array is a list value. `dynamic([...])` creates one. Use a `let`
-variable for IOC lists so one edit updates every predicate in the query.
+A dynamic array is a list value. `dynamic([...])` creates one inline. Inline arrays can be passed directly to operators that accept lists; do not bind them with `let`.
 
 ```kql
-let StartTime = ago(30d);
-let iocIps = dynamic(["203.0.113.10", "203.0.113.11"]);
-let iocDomains = dynamic(["malicious.example.com", "cdn.bad-host.example.net"]);
-let netHits = DeviceNetworkEvents
-| where Timestamp >= StartTime
-| where RemoteIP in~ (iocIps) or RemoteUrl has_any (iocDomains)
-| project Timestamp, DeviceId, DeviceName, RemoteIP, RemotePort, RemoteUrl, InitiatingProcessFileName;
-netHits
+// Inline indicator values in network predicates. Replace placeholders before running.
+DeviceNetworkEvents
+| where Timestamp >= ago(30d)
+| where RemoteIP in ("203.0.113.10", "203.0.113.11") or RemoteUrl contains "malicious.example.com" or RemoteUrl contains "cdn.bad-host.example.net"
+| project Timestamp, DeviceId, DeviceName, RemoteIP, RemotePort, RemoteUrl, InitiatingProcessFileName
 | order by Timestamp desc
 ```
 
@@ -623,7 +612,7 @@ in this library. Custom Detection rules are single-table and do not support
 `join`, `union`, `externaldata`, or `evaluate`. Advanced Hunting itself has
 its own operator surface and restrictions; treat data-loading and plugin
 operators as unsupported for Defender XDR unless Microsoft documents them
-for your tenant. Prefer `let` lists, table joins, and `parse_json`.
+for your tenant. Prefer inline arrays, parenthesized inline subqueries, and `parse_json`.
 
 ## 7. Performance and Correctness Pitfalls
 
@@ -643,6 +632,7 @@ for your tenant. Prefer `let` lists, table joins, and `parse_json`.
 | Regex without `(?i)` | Case-sensitive misses | Add `(?i)` to the pattern |
 | Using `count_distinct` | Allowed but slower | Prefer `dcount` |
 | Sentinel-only tables | Query fails in Defender XDR | Use `schema/xdr_tables.json` tables only |
+| `let` declaration in a query | Validator ERROR LET_DISALLOWED | Inline the value, list, time window, or parenthesized subquery |
 | Em dash or smart punctuation | Validator warning, copy issues | Use ASCII hyphens and plain punctuation |
 
 Additional correctness notes:
@@ -675,17 +665,17 @@ Tiers:
 | 1 | Instant triage, one table, broad filter, short query |
 | 2 | Focused behavioral hunt or single-table baseline |
 | 3 | Correlated hunt with joins, unions, time windows, or cross-entity pivots |
-| 4 | Deep multi-stage hunt with `let` stages, prevalence, beaconing, or three-plus tables |
+| 4 | Deep multi-stage hunt with inline subqueries, prevalence, beaconing, or three-plus tables |
 
 ## 9. From Hunt to Custom Detection
 
 1. Hunt in Defender XDR for 7 to 14 days and record volume and false
    positive drivers.
 2. Keep only single-table, single-event signals. If the query uses `join`,
-   `union`, `materialize`, or a fleet baseline, it stays Hunting-Only.
+   `union`, `externaldata`, or a fleet baseline, it stays Hunting-Only.
 3. Copy the query into the Custom Detection rule editor and remove all `//`
    comments and header lines.
-4. Remove `let StartTime = ...` and any fixed `datetime(...)` window. Set
+4. Adjust or remove the inline `ago()` or `datetime()` window. Set
    lookback in the rule.
 5. Remove `order by Timestamp desc` and any `take`/`limit` used for display.
 6. Confirm the projection includes stable entity columns such as `Timestamp`,
@@ -704,9 +694,8 @@ conversion rules, `docs/IR_RUNBOOK.md` for the analyst workflow, and
 
 ```kql
 // Rolling lookback, equality, membership, projection, sort, cap.
-let StartTime = ago(7d);
 DeviceProcessEvents
-| where Timestamp >= StartTime
+| where Timestamp >= ago(7d)
 | where ActionType == "ProcessCreated"
 | where FileName in~ ("powershell.exe", "cmd.exe", "mshta.exe")
 | project Timestamp, DeviceId, DeviceName, AccountName, FileName, ProcessCommandLine, ProcessUniqueId, InitiatingProcessUniqueId, ReportId
@@ -716,9 +705,8 @@ DeviceProcessEvents
 
 ```kql
 // Summary with thresholds and rarity.
-let StartTime = ago(7d);
 DeviceNetworkEvents
-| where Timestamp >= StartTime
+| where Timestamp >= ago(7d)
 | where ActionType == "ConnectionSuccess"
 | where isnotempty(RemoteIP)
 | summarize Connections = count(), Devices = dcount(DeviceId), ActiveHours = dcount(bin(Timestamp, 1h)) by RemoteIP, RemotePort
@@ -728,16 +716,15 @@ DeviceNetworkEvents
 
 ```kql
 // Time-window join across two tables.
-let StartTime = ago(7d);
-let emails = EmailEvents
-| where Timestamp >= StartTime
-| project NetworkMessageId, EmailTime = Timestamp, Subject, SenderFromAddress, RecipientEmailAddress;
-let clicks = UrlClickEvents
-| where Timestamp >= StartTime
+UrlClickEvents
+| where Timestamp >= ago(7d)
 | where IsClickedThrough == true
-| project NetworkMessageId, ClickTime = Timestamp, Url, AccountUpn;
-clicks
-| join kind=inner (emails) on NetworkMessageId
+| project NetworkMessageId, ClickTime = Timestamp, Url, AccountUpn
+| join kind=inner (
+    EmailEvents
+    | where Timestamp >= ago(7d)
+    | project NetworkMessageId, EmailTime = Timestamp, Subject, SenderFromAddress, RecipientEmailAddress
+) on NetworkMessageId
 | where ClickTime between (EmailTime .. EmailTime + 24h)
 | project ClickTime, AccountUpn, Subject, SenderFromAddress, RecipientEmailAddress, Url
 | order by ClickTime desc
@@ -745,9 +732,8 @@ clicks
 
 ```kql
 // Ordered interval analysis with serialize and prev.
-let StartTime = ago(7d);
 DeviceNetworkEvents
-| where Timestamp >= StartTime
+| where Timestamp >= ago(7d)
 | where ActionType == "ConnectionSuccess"
 | order by DeviceId, RemoteIP, Timestamp asc
 | serialize
