@@ -35,6 +35,8 @@
 // What it catches: PowerShell commands changing Defender preferences, exclusions, or scan features.
 // MITRE ATT&CK: T1562.001
 // Tuning: Exclude approved endpoint management scripts that call Defender cmdlets; review non-admin accounts and exclusion arguments.
+// Tags: defense-evasion, tampering, process-events, powershell, port-scan, defender-tamper, custom-detection, tier-1
+// Search terms: defender, preference, powershell, changing, preferences, exclusions, powershell.exe, pwsh.exe, add-mppreference, set-mppreference, remove-mppreference, disablerealtimemonitoring, exclusionpath
 // ----------------------------------------------------------------------------
 DeviceProcessEvents
 | where Timestamp >= ago(7d)
@@ -52,6 +54,8 @@ DeviceProcessEvents
 // What it catches: Registry writes under Windows Defender exclusion paths or processes.
 // MITRE ATT&CK: T1562.001
 // Tuning: Security and backup products sometimes add exclusions; baseline approved installers and review broad paths or process exclusions.
+// Tags: defense-evasion, tampering, registry-events, defender-tamper, custom-detection, tier-1
+// Search terms: defender, exclusion, registry, writes, windows, exclusions, deviceregistryevents
 // ----------------------------------------------------------------------------
 DeviceRegistryEvents
 | where Timestamp >= ago(7d)
@@ -68,6 +72,8 @@ DeviceRegistryEvents
 // What it catches: Registry writes to Defender disable, scan, cloud, and sample submission policy values.
 // MITRE ATT&CK: T1562.001
 // Tuning: Group Policy refreshes write policy keys; exclude approved domain controllers and management tools unless values disable protection.
+// Tags: defense-evasion, tampering, registry-events, port-scan, defender-tamper, removable-media, custom-detection, tier-1
+// Search terms: defender, policy, registry, tampering, writes, disable, windows, disableantispyware, disableantivirus, disablerealtimemonitoring, disableioavprotection, disablebehaviormonitoring, disablescriptscanning
 // ----------------------------------------------------------------------------
 DeviceRegistryEvents
 | where Timestamp >= ago(7d)
@@ -85,6 +91,8 @@ DeviceRegistryEvents
 // What it catches: Commands that set Defender real-time, IOAV, behavior, script, or first-seen protection to true or 1.
 // MITRE ATT&CK: T1562.001
 // Tuning: Endpoint managers may temporarily disable features; require change tickets and exclude approved automation accounts.
+// Tags: defense-evasion, tampering, process-events, powershell, script, port-scan, defender-tamper, prevalence, custom-detection, tier-1
+// Search terms: real-time, protection, disabled, set, defender, ioav, powershell.exe, pwsh.exe, cmd.exe, disablerealtimemonitoring, disableioavprotection, disablebehaviormonitoring, disablescriptscanning
 // ----------------------------------------------------------------------------
 DeviceProcessEvents
 | where Timestamp >= ago(7d)
@@ -102,6 +110,8 @@ DeviceProcessEvents
 // What it catches: Commands that modify Attack Surface Reduction rule IDs, actions, or exclusions.
 // MITRE ATT&CK: T1562.001
 // Tuning: ASR tuning scripts are common during rollouts; restrict alerts to non-change windows and unexpected tooling.
+// Tags: defense-evasion, tampering, process-events, powershell, asr, exposure, custom-detection, tier-1
+// Search terms: asr, rule, powershell, modify, attack, surface, powershell.exe, pwsh.exe, cmd.exe, attacksurfacereduction, deviceprocessevents
 // ----------------------------------------------------------------------------
 DeviceProcessEvents
 | where Timestamp >= ago(7d)
@@ -119,6 +129,8 @@ DeviceProcessEvents
 // What it catches: Registry writes under the Windows Defender Exploit Guard ASR rules key.
 // MITRE ATT&CK: T1562.001
 // Tuning: Group Policy refreshes write ASR keys; compare rule actions against the approved baseline before alerting.
+// Tags: defense-evasion, tampering, registry-events, defender-tamper, asr, vulnerability, custom-detection, tier-1
+// Search terms: asr, rule, registry, writes, windows, defender, exploit, guard, rules, deviceregistryevents
 // ----------------------------------------------------------------------------
 DeviceRegistryEvents
 | where Timestamp >= ago(7d)
@@ -135,6 +147,8 @@ DeviceRegistryEvents
 // What it catches: Registry writes to Defender feature values for tamper protection.
 // MITRE ATT&CK: T1562.001
 // Tuning: Confirm value semantics in the tenant before blocking; any write is high signal.
+// Tags: defense-evasion, tampering, registry-events, defender-tamper, custom-detection, tier-1
+// Search terms: tamper, protection, registry, writes, defender, feature, windows, features, tamperprotection, tamperprotectionsource, disabletamperprotection, deviceregistryevents
 // ----------------------------------------------------------------------------
 DeviceRegistryEvents
 | where Timestamp >= ago(7d)
@@ -159,6 +173,8 @@ DeviceRegistryEvents
 // What it catches: netsh or PowerShell commands that turn off Windows Firewall profiles.
 // MITRE ATT&CK: T1562.004
 // Tuning: Network troubleshooting may toggle profiles briefly; review script parent, account, and persistence in the same session.
+// Tags: defense-evasion, tampering, process-events, powershell, firewall, custom-detection, tier-1
+// Search terms: firewall, disabled, netsh, powershell, turn, off, netsh.exe, powershell.exe, pwsh.exe, cmd.exe, advfirewall, opmode, disable
 // ----------------------------------------------------------------------------
 DeviceProcessEvents
 | where Timestamp >= ago(7d)
@@ -176,6 +192,8 @@ DeviceProcessEvents
 // What it catches: Registry writes setting EnableFirewall to zero for a firewall policy profile.
 // MITRE ATT&CK: T1562.004
 // Tuning: Third-party firewall management can write policy values; exclude approved vendor installers and verify domain policy state.
+// Tags: defense-evasion, tampering, registry-events, firewall, custom-detection, tier-1
+// Search terms: firewall, disabled, registry, writes, setting, enablefirewall, firewallpolicy, windowsfirewall, x00000000, deviceregistryevents
 // ----------------------------------------------------------------------------
 DeviceRegistryEvents
 | where Timestamp >= ago(7d)
@@ -194,6 +212,8 @@ DeviceRegistryEvents
 // What it catches: Commands that stop, delete, reconfigure, or disable Defender, firewall, logging, backup, or EDR services.
 // MITRE ATT&CK: T1562.001, T1489
 // Tuning: Add tenant-specific EDR service names to the alternation.
+// Tags: defense-evasion, tampering, process-events, powershell, lolbin, recon, defender-tamper, firewall, custom-detection, tier-2
+// Search terms: security, backup, edr, service, stop, disable, sc.exe, net.exe, net1.exe, powershell.exe, pwsh.exe, wmic.exe, delete
 // ----------------------------------------------------------------------------
 
 DeviceProcessEvents
@@ -212,6 +232,8 @@ DeviceProcessEvents
 // What it catches: Registry writes setting Start to 4 (disabled) for security, logging, or backup services.
 // MITRE ATT&CK: T1562.001, T1489
 // Tuning: Add tenant-specific EDR service keys to the alternation.
+// Tags: defense-evasion, tampering, registry-events, winrm-wmi, custom-detection, tier-2
+// Search terms: security, service, disabled, registry, writes, setting, services, windefend, wdnissvc, sense, mpssvc, eventlog, wbengine
 // ----------------------------------------------------------------------------
 
 DeviceRegistryEvents
@@ -231,6 +253,8 @@ DeviceRegistryEvents
 // What it catches: wevtutil, Clear-EventLog, or Remove-EventLog commands that clear or disable logs.
 // MITRE ATT&CK: T1070.001, T1562.002
 // Tuning: Log rotation and archive scripts may clear logs; baseline approved maintenance accounts and scheduled tasks.
+// Tags: defense-evasion, tampering, process-events, powershell, event-log, custom-detection, tier-1
+// Search terms: log, clearing, channel, disable, wevtutil, clear-eventlog, wevtutil.exe, powershell.exe, pwsh.exe, clear-log, remove-eventlog, deviceprocessevents
 // ----------------------------------------------------------------------------
 DeviceProcessEvents
 | where Timestamp >= ago(7d)
@@ -248,6 +272,8 @@ DeviceProcessEvents
 // What it catches: Registry writes disabling an event log channel or the event log service.
 // MITRE ATT&CK: T1562.002
 // Tuning: Event log service tuning may set Start values on legacy hosts; verify against the golden image and change records.
+// Tags: defense-evasion, tampering, registry-events, event-log, custom-detection, tier-2
+// Search terms: log, channel, disabled, registry, writes, disabling, services, eventlog, x00000004, enabled, x00000000, deviceregistryevents
 // ----------------------------------------------------------------------------
 
 DeviceRegistryEvents
@@ -266,6 +292,8 @@ DeviceRegistryEvents
 // What it catches: auditpol set, clear, remove, or restore actions and wevtutil channel disable commands.
 // MITRE ATT&CK: T1562.002
 // Tuning: Audit policy is managed by Group Policy; exclude approved domain policy updates and review local auditpol changes.
+// Tags: defense-evasion, tampering, process-events, powershell, event-log, audit-policy, custom-detection, tier-1
+// Search terms: audit, policy, auditpol, set, clear, remove, auditpol.exe, powershell.exe, pwsh.exe, restore, wevtutil, deviceprocessevents
 // ----------------------------------------------------------------------------
 DeviceProcessEvents
 | where Timestamp >= ago(7d)
@@ -290,6 +318,8 @@ DeviceProcessEvents
 // What it catches: MpCmdRun and PowerShell Defender status, scan, signature, and preference commands.
 // MITRE ATT&CK: T1562.001, T1082
 // Tuning: Baseline scheduled scans and management tooling before alerting.
+// Tags: defense-evasion, tampering, process-events, powershell, port-scan, defender-tamper, certificate, custom-detection, tier-2
+// Search terms: windows, defender, mpcmdrun, powershell, scan, signature, mpcmdrun.exe, powershell.exe, pwsh.exe, get-mpcomputerstatus, get-mppreference, get-mpthreat, get-mpthreatdetection
 // ----------------------------------------------------------------------------
 
 DeviceProcessEvents
@@ -307,6 +337,8 @@ DeviceProcessEvents
 // What it catches: Registry writes setting PowerShell script block, module, or transcription logging to zero.
 // MITRE ATT&CK: T1562.002
 // Tuning: Some advanced audit baselines disable verbose module logging; compare writes to the approved logging policy.
+// Tags: defense-evasion, tampering, registry-events, powershell, script, logging-suppression, custom-detection, tier-2
+// Search terms: script, block, logging, disabled, registry, writes, policies, microsoft, windows, powershell, scriptblocklogging, modulelogging, transcription
 // ----------------------------------------------------------------------------
 
 DeviceRegistryEvents
@@ -326,6 +358,8 @@ DeviceRegistryEvents
 // What it catches: Commands that delete or modify PowerShell logging policy keys and values.
 // MITRE ATT&CK: T1562.002
 // Tuning: Logging rollout scripts modify policy values; approve by change record and review deletes or zero values only.
+// Tags: defense-evasion, tampering, process-events, powershell, logging-suppression, custom-detection, tier-2
+// Search terms: logging, suppression, powershell, reg.exe, delete, modify, powershell.exe, pwsh.exe, cmd.exe, scriptblocklogging, modulelogging, transcription, commandlineauditing
 // ----------------------------------------------------------------------------
 
 DeviceProcessEvents
@@ -351,6 +385,8 @@ DeviceProcessEvents
 // What it catches: Registry writes disabling UAC, admin consent prompts, secure desktop, or token filtering.
 // MITRE ATT&CK: T1548.002
 // Tuning: Application installers can prompt for UAC changes; focus on EnableLUA zero, token filtering policy, and secure desktop disable.
+// Tags: defense-evasion, tampering, registry-events, token-session, uac, custom-detection, tier-2
+// Search terms: uac, consent, prompt, registry, writes, disabling, windows, currentversion, policies, system, security, enablelua, x00000000
 // ----------------------------------------------------------------------------
 
 DeviceRegistryEvents
@@ -369,6 +405,8 @@ DeviceRegistryEvents
 // What it catches: Registry writes disabling RunAsPPL, Credential Guard, or virtualization based security.
 // MITRE ATT&CK: T1562.001
 // Tuning: Confirm value names and default values for the OS baseline in the tenant.
+// Tags: defense-evasion, tampering, registry-events, uac, custom-detection, tier-2
+// Search terms: lsa, protection, credential, guard, disabled, registry, control, deviceguard, credentialguard, runasppl, runaspplboot, enablevirtualizationbasedsecurity, enabled
 // ----------------------------------------------------------------------------
 
 DeviceRegistryEvents
@@ -387,6 +425,8 @@ DeviceRegistryEvents
 // What it catches: Known vulnerable driver names or .sys files loaded outside standard driver directories.
 // MITRE ATT&CK: T1068, T1562.001
 // Tuning: Add confirmed vulnerable driver names from the tenant software inventory.
+// Tags: defense-evasion, tampering, image-load-events, driver, custom-detection, tier-2
+// Search terms: vulnerable, driver, image, loads, sys, loaded, dbutil_2_3.sys, gdrv.sys, gdrv2.sys, rtcore64.sys, rtcore32.sys, winring0x64.sys, winring0.sys
 // ----------------------------------------------------------------------------
 
 DeviceImageLoadEvents
@@ -412,6 +452,8 @@ DeviceImageLoadEvents
 // What it catches: bcdedit commands that alter boot entries, recovery, debugging, or integrity settings.
 // MITRE ATT&CK: T1542
 // Tuning: Recovery and debugging changes may be legitimate during maintenance; baseline approved admin accounts and change windows.
+// Tags: defense-evasion, tampering, process-events, signin, boot-config, shadow-copy, custom-detection, tier-1
+// Search terms: boot, configuration, tampering, bcdedit, alter, entries, bcdedit.exe, deletevalue, delete, import, dbgsettings, recoveryenabled, bootstatuspolicy
 // ----------------------------------------------------------------------------
 DeviceProcessEvents
 | where Timestamp >= ago(7d)
@@ -429,6 +471,8 @@ DeviceProcessEvents
 // What it catches: Changes to BootExecute or PendingFileRenameOperations in Session Manager.
 // MITRE ATT&CK: T1542
 // Tuning: PendingFileRenameOperations is used by legitimate installers; review BootExecute first.
+// Tags: defense-evasion, tampering, registry-events, boot-config, custom-detection, tier-2
+// Search terms: boot, execution, pending, rename, registry, writes, currentcontrolset, control, session, manager, bootexecute, pendingfilerenameoperations
 // ----------------------------------------------------------------------------
 
 DeviceRegistryEvents
@@ -447,6 +491,8 @@ DeviceRegistryEvents
 // What it catches: taskkill, Stop-Process, or wmic commands targeting Defender, EDR, or monitoring processes.
 // MITRE ATT&CK: T1562.001, T1489
 // Tuning: Add tenant-specific security process names to the alternation.
+// Tags: defense-evasion, tampering, process-events, powershell, lolbin, defender-tamper, custom-detection, tier-1
+// Search terms: security, tool, termination, taskkill, stop-process, wmic, taskkill.exe, powershell.exe, pwsh.exe, wmic.exe, msmpeng, sense, windefend
 // ----------------------------------------------------------------------------
 DeviceProcessEvents
 | where Timestamp >= ago(7d)
@@ -471,6 +517,8 @@ DeviceProcessEvents
 // What it catches: Security control tampering process and registry activity in one chronological timeline.
 // MITRE ATT&CK: T1562.001, T1070.001
 // Tuning: Union timeline includes noisy process and registry matches; filter to the incident device and review the earliest tamper event.
+// Tags: defense-evasion, tampering, process-events, registry-events, boot-config, defender-tamper, asr, firewall, hunting-only, tier-3
+// Search terms: tampering, timeline, registry, security, control, chronological, add-mppreference, set-mppreference, remove-mppreference, disablerealtimemonitoring, disableioavprotection, disablebehaviormonitoring, attacksurfacereduction
 // ----------------------------------------------------------------------------
 // Stage 1: normalize process tampering commands inline into a shared timeline schema, then
 // stage 2: union registry tampering writes inline into the same schema.
@@ -501,6 +549,8 @@ union
 // What it catches: Device security configuration assessments marked non-compliant with control names.
 // MITRE ATT&CK: T1562.001
 // Tuning: Widen or narrow the ConfigurationName filter to match tenant policy names.
+// Tags: defense-evasion, tampering, configuration-assessment, configuration-kb, recon, defender-tamper, asr, firewall, hunting-only, tier-3
+// Search terms: non-compliant, defender, asr, firewall, controls, security, antivirus, attack, surface, credential, guard, devicetvmsecureconfigurationassessment
 // ----------------------------------------------------------------------------
 // Stage 1: inline the latest non-compliant security assessment per device and control.
 DeviceTvmSecureConfigurationAssessment
@@ -526,6 +576,8 @@ DeviceTvmSecureConfigurationAssessment
 // What it catches: Tampering commands run by accounts or on hosts with little prior tampering activity.
 // MITRE ATT&CK: T1562.001
 // Tuning: Adjust ActorHosts and HostEvents thresholds for fleet size.
+// Tags: defense-evasion, tampering, process-events, boot-config, firewall, event-log, audit-policy, baseline, hunting-only, tier-4
+// Search terms: tampering, actor, baseline, run, little, prior, add-mppreference, set-mppreference, remove-mppreference, disablerealtimemonitoring, disableioavprotection, disablebehaviormonitoring, attacksurfacereduction
 // ----------------------------------------------------------------------------
 // Stage 1: collect tampering commands with actor and host attributes inline.
 DeviceProcessEvents

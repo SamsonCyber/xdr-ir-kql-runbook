@@ -31,6 +31,8 @@
 // What it catches: Process executions that create archives with common command-line utilities.
 // MITRE ATT&CK: T1560.001
 // Tuning: Backup and deployment jobs can create archives; exclude approved service accounts.
+// Tags: exfiltration, data-access, process-events, archive, custom-detection, tier-1
+// Search terms: archive, creation, command-line, tools, executions, create, rar.exe, winrar.exe, z.exe, za.exe, zr.exe, zip.exe, tar.exe
 // ----------------------------------------------------------------------------
 DeviceProcessEvents
 | where Timestamp >= ago(7d)
@@ -45,6 +47,8 @@ DeviceProcessEvents
 // What it catches: Document files created or modified under sensitive business folders.
 // MITRE ATT&CK: T1005, T1074.001
 // Tuning: Replace the folder list with the organization's actual sensitive data paths.
+// Tags: exfiltration, data-access, file-events, archive, custom-detection, tier-2
+// Search terms: sensitive, copied, modified, document, created, business, filecreated, filemodified, finance, payroll, legal, contracts, confidential, devicefileevents
 // ----------------------------------------------------------------------------
 DeviceFileEvents
 | where Timestamp >= ago(7d)
@@ -60,6 +64,8 @@ DeviceFileEvents
 // What it catches: A device modifying or renaming many distinct files across several folders in five minutes.
 // MITRE ATT&CK: T1074.001, T1560
 // Tuning: Raise the threshold for file servers and backup systems after baseline review.
+// Tags: exfiltration, data-access, file-events, masquerading, hunting-only, tier-3
+// Search terms: bulk, modification, modifying, renaming, many, distinct, filemodified, filerenamed, devicefileevents
 // ----------------------------------------------------------------------------
 DeviceFileEvents
 | where Timestamp >= ago(7d)
@@ -82,6 +88,8 @@ DeviceFileEvents
 // What it catches: Storage accounts with high operation counts or large aggregate response volume.
 // MITRE ATT&CK: T1530, T1567.002
 // Tuning: Set volume thresholds against normal tenant storage usage.
+// Tags: exfiltration, data-access, cloud-storage, cloud-workload, hunting-only, tier-2
+// Search terms: cloud, storage, bulk, operations, response, volume, cloudstorageaggregatedevents
 // ----------------------------------------------------------------------------
 CloudStorageAggregatedEvents
 | where Timestamp >= ago(7d)
@@ -95,6 +103,8 @@ CloudStorageAggregatedEvents
 // What it catches: Successful anonymous or failed anonymous lookup operations against cloud storage.
 // MITRE ATT&CK: T1530
 // Tuning: Public website content stored in blob containers can generate anonymous reads.
+// Tags: exfiltration, data-access, cloud-storage, cloud-workload, custom-detection, tier-1
+// Search terms: anonymous, unauthenticated, cloud, storage, reads, successful, cloudstorageaggregatedevents
 // ----------------------------------------------------------------------------
 CloudStorageAggregatedEvents
 | where Timestamp >= ago(7d)
@@ -108,6 +118,8 @@ CloudStorageAggregatedEvents
 // What it catches: Cloud application activity originating from a known anonymous proxy address.
 // MITRE ATT&CK: T1090, T1567
 // Tuning: Confirm proxy classification against corporate egress ranges.
+// Tags: exfiltration, data-access, cloud-app-events, tor-proxy, custom-detection, tier-1
+// Search terms: cloud, app, sessions, anonymous, proxies, application, cloudappevents
 // ----------------------------------------------------------------------------
 CloudAppEvents
 | where Timestamp >= ago(7d)
@@ -121,6 +133,8 @@ CloudAppEvents
 // What it catches: Accounts with repeated file downloads, accesses, or mail accesses in ten minutes.
 // MITRE ATT&CK: T1114, T1530, T1567.002
 // Tuning: Adjust the event threshold for heavy collaboration users and automation accounts.
+// Tags: exfiltration, data-access, cloud-app-events, cloud-storage, download, hunting-only, tier-3
+// Search terms: mass, sharepoint, onedrive, exchange, access, repeated, filedownloaded, fileaccessed, filesyncdownloadedfull, fileuploaded, mailitemsaccessed, send, cloudappevents
 // ----------------------------------------------------------------------------
 CloudAppEvents
 | where Timestamp >= ago(7d)
@@ -143,6 +157,8 @@ CloudAppEvents
 // What it catches: Command-line transfer tools and utilities used to move data off a host.
 // MITRE ATT&CK: T1041, T1567, T1105
 // Tuning: Administrative file transfer and package management can match; review the destination.
+// Tags: exfiltration, data-access, process-events, custom-detection, tier-2
+// Search terms: exfiltration, tooling, command-line, transfer, tools, utilities, rclone.exe, mega.exe, megacmd.exe, scp.exe, sftp.exe, ftp.exe, tftp.exe
 // ----------------------------------------------------------------------------
 DeviceProcessEvents
 | where Timestamp >= ago(7d)
@@ -157,6 +173,8 @@ DeviceProcessEvents
 // What it catches: File events involving files of at least 100 MB.
 // MITRE ATT&CK: T1074.001, T1560
 // Tuning: Exclude known backup, media, and database file paths.
+// Tags: exfiltration, data-access, file-events, masquerading, custom-detection, tier-2
+// Search terms: large, creation, modification, least, filecreated, filemodified, filerenamed, devicefileevents
 // ----------------------------------------------------------------------------
 DeviceFileEvents
 | where Timestamp >= ago(7d)
@@ -171,6 +189,8 @@ DeviceFileEvents
 // What it catches: A large or archived file write followed by network activity from the same process.
 // MITRE ATT&CK: T1041, T1567, T1560
 // Tuning: Confirm whether the remote address is an approved backup or collaboration endpoint.
+// Tags: exfiltration, data-access, file-events, network-events, archive, attack-chain, hunting-only, tier-3
+// Search terms: archive, followed, outbound, connection, large, archived, devicefileevents, devicenetworkevents
 // ----------------------------------------------------------------------------
 DeviceFileEvents
 | where Timestamp >= ago(7d)
@@ -195,6 +215,8 @@ DeviceFileEvents
 // What it catches: Applications or accounts with many Graph requests or large response volume.
 // MITRE ATT&CK: T1114, T1530, T1567
 // Tuning: Raise the request and response thresholds for approved automation accounts.
+// Tags: exfiltration, data-access, graph-api, hunting-only, tier-3
+// Search terms: graph, api, bulk, access, large, responses, graphapiauditevents
 // ----------------------------------------------------------------------------
 GraphAPIAuditEvents
 | where Timestamp >= ago(7d)
@@ -211,6 +233,8 @@ GraphAPIAuditEvents
 // What it catches: Command-line copy tools referencing sensitive folders or user profile paths.
 // MITRE ATT&CK: T1005, T1074.001, T1114
 // Tuning: Replace the path list with the organization's sensitive data locations.
+// Tags: exfiltration, data-access, process-events, custom-detection, tier-2
+// Search terms: copy, utilities, targeting, sensitive, command-line, tools, robocopy.exe, xcopy.exe, copy.exe, esentutl.exe, expand.exe, makecab.exe, finance
 // ----------------------------------------------------------------------------
 DeviceProcessEvents
 | where Timestamp >= ago(7d)
@@ -225,6 +249,8 @@ DeviceProcessEvents
 // What it catches: Processes connecting to common consumer file sharing or cloud storage domains.
 // MITRE ATT&CK: T1567.002
 // Tuning: Exclude sanctioned tenants and approved business file sharing domains.
+// Tags: exfiltration, data-access, network-events, cloud-storage, custom-detection, tier-2
+// Search terms: outbound, connections, personal, cloud, storage, connecting, drive.google.com, dropbox.com, onedrive.live.com, mega.nz, wetransfer.com, box.com, pcloud.com
 // ----------------------------------------------------------------------------
 DeviceNetworkEvents
 | where Timestamp >= ago(7d)

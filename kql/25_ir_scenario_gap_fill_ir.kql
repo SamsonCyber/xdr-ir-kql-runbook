@@ -34,6 +34,8 @@
 // What it catches: Removable-media mounts and PnP device connection or disconnection events on endpoints.
 // MITRE ATT&CK: T1091, T1200
 // Tuning: Approved docking stations, keyboards, and removable backup drives create expected PnP events; baseline device names and vendor IDs before alerting. ActionType names are tenant and connector dependent; pin exact values with a 30-day ActionType probe.
+// Tags: scenario-gap-fill, edge-cases, device-events, removable-media, custom-detection, tier-2
+// Search terms: usb, removable-media, pnp, mounts, connection, disconnection, usbdrivemounted, usbdriveunmounted, pnpdeviceconnected, pnpdevicedisconnected, deviceevents
 // ----------------------------------------------------------------------------
 DeviceEvents
 | where Timestamp >= ago(30d)
@@ -47,6 +49,8 @@ DeviceEvents
 // What it catches: Known miner process names and command lines using stratum, pool, donate-level, or mining algorithm arguments.
 // MITRE ATT&CK: T1496
 // Tuning: Exclude approved benchmarking or security-testing miners; verify the parent process, binary signature, and destination pool before escalating.
+// Tags: scenario-gap-fill, edge-cases, process-events, cryptomining, custom-detection, tier-2
+// Search terms: cryptomining, miner, stratum, pool, donate-level, mining, xmrig, minerd, cpuminer, nbminer, t-rex, phoenixminer, ethminer
 // ----------------------------------------------------------------------------
 DeviceProcessEvents
 | where Timestamp >= ago(30d)
@@ -61,6 +65,8 @@ DeviceProcessEvents
 // What it catches: Network connections to common mining pool ports or stratum-related endpoints from processes with miner names or mining arguments.
 // MITRE ATT&CK: T1496, T1071.001
 // Tuning: Confirm the process and destination pair; common proxy ports overlap with other software, so keep this paired with the process filter rather than alerting on port alone.
+// Tags: scenario-gap-fill, edge-cases, network-events, cryptomining, custom-detection, tier-2
+// Search terms: cryptomining, pool, stratum, connections, mining, ports, xmrig, miner, minerd, cpuminer, nbminer, t-rex, phoenixminer
 // ----------------------------------------------------------------------------
 DeviceNetworkEvents
 | where Timestamp >= ago(30d)
@@ -77,6 +83,8 @@ DeviceNetworkEvents
 // What it catches: HTML, HTA, MHTML, SVG, and script-container files written into temp, download, or user-writable staging paths.
 // MITRE ATT&CK: T1566.001, T1204.002, T1027.006
 // Tuning: Browser caches and approved web exports can create HTML or SVG files; inspect FileOriginUrl, parent process, and immediate execution before escalating.
+// Tags: scenario-gap-fill, edge-cases, file-events, html-smuggling, browser, script, download, masquerading, custom-detection, tier-2
+// Search terms: html, smuggling, browser-executable, drops, hta, mhtml, filecreated, filemodified, filerenamed, shtml, xhtml, temp, devicefileevents
 // ----------------------------------------------------------------------------
 DeviceFileEvents
 | where Timestamp >= ago(30d)
@@ -98,6 +106,8 @@ DeviceFileEvents
 // What it catches: Command lines associated with DCSync, secretsdump just-dc modes, directory replication, or DRS API abuse.
 // MITRE ATT&CK: T1003.006, T1021.002
 // Tuning: Directory synchronization and backup products can invoke replication APIs; allowlist known identities, servers, and maintenance windows.
+// Tags: scenario-gap-fill, edge-cases, process-events, mimikatz, dcsync, custom-detection, tier-2
+// Search terms: dcsync, directory, replication, tooling, secretsdump, just-dc, lsadump, just-dc-user, replicating, drsuapi, dsreplicasync, secretsdump.py, secretsdump.exe
 // ----------------------------------------------------------------------------
 DeviceProcessEvents
 | where Timestamp >= ago(30d)
@@ -111,6 +121,8 @@ DeviceProcessEvents
 // What it catches: Rubeus, GetNPUsers, Kerbrute, and related command lines that request AS-REP hashes or enumerate users without pre-authentication.
 // MITRE ATT&CK: T1558.004, T1087.002
 // Tuning: Security assessments may run these tools; allowlist approved penetration-test windows and verify ticket-request volume or account targeting.
+// Tags: scenario-gap-fill, edge-cases, process-events, kerberos, recon, custom-detection, tier-2
+// Search terms: as-rep, roasting, kerberos, pre-authentication, tooling, rubeus, rubeus.exe, getnpusers.py, kerbrute.exe, kerbrute, asreproast, getnpusers, userenum
 // ----------------------------------------------------------------------------
 DeviceProcessEvents
 | where Timestamp >= ago(30d)
@@ -124,6 +136,8 @@ DeviceProcessEvents
 // What it catches: Cloud audit actions involving eligible roles, role activation, PIM, or privileged-role assignment and removal.
 // MITRE ATT&CK: T1098.003, T1078.004
 // Tuning: PIM operations are normal for administrators; compare the actor, target role, approval status, and source IP, and exclude approved break-glass accounts.
+// Tags: scenario-gap-fill, edge-cases, cloud-app-events, pim, cloud-admin, hunting-only, tier-3
+// Search terms: pim, privileged-role, activation, eligibility, cloud, audit, eligible, activate, privileged, identity, role, assign, remove, cloudappevents
 // ----------------------------------------------------------------------------
 CloudAppEvents
 // PIM activation and role eligibility changes are privileged control-plane events.
@@ -140,6 +154,8 @@ CloudAppEvents
 // What it catches: Entra sign-ins whose authentication-processing details mention device-code flow; includes both Entra table generations.
 // MITRE ATT&CK: T1566.002, T1078.004
 // Tuning: Confirm the tenant text for device-code flow in AuthenticationProcessingDetails; field values vary by Entra table generation and may require a tenant probe.
+// Tags: scenario-gap-fill, edge-cases, entra-signin, device-code, signin, browser, hunting-only, tier-3
+// Search terms: device-code, browserless, authentication, entra, sign-ins, whose, code, devicecode, aadsignineventsbeta, entraidsigninevents
 // ----------------------------------------------------------------------------
 // Device-code flows can appear in AuthenticationProcessingDetails rather than in the interactive requirement field.
 // Union both Entra table generations because tenants can expose either name during migration.
@@ -163,6 +179,8 @@ union withsource = SourceTable
 // What it catches: Cloud app activity from GitHub, GitLab, Bitbucket, or Azure DevOps, plus repository, pipeline, token, deploy-key, or secret actions.
 // MITRE ATT&CK: T1078.004, T1213.003
 // Tuning: Normal developers and CI systems generate many repository actions; filter by unusual account, IP, country, branch protection, deploy key, or secret access.
+// Tags: scenario-gap-fill, edge-cases, cloud-app-events, token-session, hunting-only, tier-3
+// Search terms: source-control, devops, saas, cloud, app, github, gitlab, bitbucket, azure, repository, pull, branch, protection, cloudappevents
 // ----------------------------------------------------------------------------
 CloudAppEvents
 // Source-control events can appear under the SaaS application name or the action text.
@@ -178,6 +196,8 @@ CloudAppEvents
 // What it catches: Cloud audit actions that create anonymous links, external sharing links, guest invitations, or file and site shares.
 // MITRE ATT&CK: T1567.002, T1213.002
 // Tuning: Collaboration suites create many legitimate sharing links; prioritize anonymous links, guest invites, sensitive objects, and unusual creators or source countries.
+// Tags: scenario-gap-fill, edge-cases, cloud-app-events, signin, cloud-admin, hunting-only, tier-2
+// Search terms: sharing, anonymous-link, creation, cloud, audit, create, anonymous, link, share, company, secure, invite, guest, cloudappevents
 // ----------------------------------------------------------------------------
 CloudAppEvents
 | where Timestamp >= ago(30d)
@@ -191,6 +211,8 @@ CloudAppEvents
 // What it catches: Cloud audit actions adding or changing mailbox delegation, Send As, Send on Behalf, full access, or calendar permissions.
 // MITRE ATT&CK: T1098.002, T1114.002
 // Tuning: Help-desk and migration tools change mailbox permissions legitimately; verify the actor, target mailbox, permission type, and approval record.
+// Tags: scenario-gap-fill, edge-cases, cloud-app-events, cloud-admin, mailbox-delegation, hunting-only, tier-2
+// Search terms: mailbox, delegation, permission, cloud, audit, adding, delegat, delegate, send, behalf, full, access, calendar, cloudappevents
 // ----------------------------------------------------------------------------
 CloudAppEvents
 | where Timestamp >= ago(30d)
@@ -204,6 +226,8 @@ CloudAppEvents
 // What it catches: Cloud audit actions adding, updating, or removing service-principal secrets, credentials, or certificates.
 // MITRE ATT&CK: T1098.001, T1098.002
 // Tuning: Application owners and deployment automation legitimately rotate secrets; inspect the actor, application, credential expiry, and whether the change was approved.
+// Tags: scenario-gap-fill, edge-cases, cloud-app-events, oauth, cloud-admin, certificate, hunting-only, tier-2
+// Search terms: service-principal, secret, certificate, additions, cloud, audit, service, principal, credential, password, application, client, cloudappevents
 // ----------------------------------------------------------------------------
 CloudAppEvents
 | where Timestamp >= ago(30d)
@@ -217,6 +241,8 @@ CloudAppEvents
 // What it catches: Inbound email with QR, quish, authenticator, or MFA scan language in the subject and at least one URL or attachment.
 // MITRE ATT&CK: T1566.002
 // Tuning: Subject keywords are noisy and tenant-language dependent; combine with sender reputation, URL verdicts, URL clicks, and endpoint execution.
+// Tags: scenario-gap-fill, edge-cases, email-events, mfa, email-attachment, qr-code, port-scan, hunting-only, tier-2
+// Search terms: qr-code, quishing, email, lure, inbound, quish, scan, code, authenticator, emailevents, urlcount
 // ----------------------------------------------------------------------------
 EmailEvents
 | where Timestamp >= ago(30d)
@@ -237,6 +263,8 @@ EmailEvents
 // What it catches: Command lines that set setuid bits, change ownership to root, assign capabilities, invoke sudo or pkexec, or add a user to a privileged group.
 // MITRE ATT&CK: T1548.001, T1548.003
 // Tuning: Administrative scripts and package installers commonly run sudo, chown, or setcap; inspect the parent process, target file, account, and host role.
+// Tags: scenario-gap-fill, edge-cases, process-events, sudo, bits-job, hunting-only, tier-3
+// Search terms: unix, setuid, sudo, pkexec, privilege-group, set, chmod, chown, setcap, capsh, newgrp, usermod, visudo
 // ----------------------------------------------------------------------------
 DeviceProcessEvents
 // Focus on commands that change privilege state rather than ordinary package activity.
@@ -259,6 +287,8 @@ DeviceProcessEvents
 // What it catches: Cloud audit delete, purge, recycle, or remove actions grouped by actor and action when volume reaches five objects.
 // MITRE ATT&CK: T1485, T1114.002
 // Tuning: Delete action names vary by connector; pin exact values with a 30-day ActionType probe and raise the Deletes threshold for high-volume tenants.
+// Tags: scenario-gap-fill, edge-cases, cloud-app-events, cloud-admin, mass-delete, hunting-only, tier-2
+// Search terms: mass, cloud, mailbox, deletion, sabotage, audit, delete, remove, purge, recycle, hard, soft, permanent, cloudappevents
 // ----------------------------------------------------------------------------
 CloudAppEvents
 // Delete and purge action names vary by connector; validate them with a 30-day ActionType probe.
@@ -277,6 +307,8 @@ CloudAppEvents
 // What it catches: Cloud audit actions that add, update, delete, disable, or enable Conditional Access, authentication, authorization, or security-defaults policy.
 // MITRE ATT&CK: T1556, T1562.001
 // Tuning: Policy changes are normal during access reviews; verify the actor, policy name, before and after state, and source address before changing access.
+// Tags: scenario-gap-fill, edge-cases, cloud-app-events, conditional-access, cloud-admin, hunting-only, tier-2
+// Search terms: conditional, access, authentication-policy, cloud, audit, add, authentication, policy, authorization, security, defaults, update, delete, cloudappevents
 // ----------------------------------------------------------------------------
 CloudAppEvents
 // Conditional Access changes are admin policy edits; action text varies by tenant and connector.
@@ -293,6 +325,8 @@ CloudAppEvents
 // What it catches: Cloud audit actions for device enrollment, registration, join, compliance, MDM, Intune, Autopilot, or hybrid-join management changes.
 // MITRE ATT&CK: T1098.005, T1078.004
 // Tuning: Enrollments are expected in managed fleets; inspect the actor, device, join type, compliance state, and whether the device is approved.
+// Tags: scenario-gap-fill, edge-cases, cloud-app-events, device-enrollment, cloud-admin, hunting-only, tier-2
+// Search terms: enrollment, entra, registration, cloud, audit, compliance, enroll, register, management, intune, autopilot, hybrid, azure, cloudappevents
 // ----------------------------------------------------------------------------
 CloudAppEvents
 // Enrollment actions may appear under Intune, Entra, Azure, or device-management application names.

@@ -34,6 +34,8 @@
 // What it catches: Teams call activity in the last seven days where the initiator is not an Entra-provisioned account, including consumer, PSTN, and unauthenticated callers.
 // MITRE ATT&CK: T1566.004, T1078
 // Tuning: Consumer, PSTN, and guest callers are normal in external collaboration; baseline approved partner tenants and dial-in numbers before alerting.
+// Tags: collaboration-response, teams, teams-calls, call, custom-detection, tier-1
+// Search terms: consumer-account, call, participants, teams, seven, days, entra, callactivityevents, callid, calljoinurl, callname, calltype
 // ----------------------------------------------------------------------------
 CallActivityEvents
 | where ActivityTimestamp >= ago(7d)
@@ -48,6 +50,8 @@ CallActivityEvents
 // What it catches: Teams call activities in the last seven days whose ActivityStatus is not Success, with the call type, initiator, recipient, and join URL.
 // MITRE ATT&CK: N/A (triage)
 // Tuning: Confirm ActivityStatus values in the portal schema; client disconnects and canceled invites generate failures that need initiator and recipient context.
+// Tags: collaboration-response, teams, teams-calls, call, custom-detection, tier-1
+// Search terms: failed, call, initiator, recipient, teams, seven, success, callactivityevents, callid, calljoinurl, calltype
 // ----------------------------------------------------------------------------
 CallActivityEvents
 | where ActivityTimestamp >= ago(7d)
@@ -62,6 +66,8 @@ CallActivityEvents
 // What it catches: Call activity with a join URL where the initiator is a consumer, PSTN, or unauthenticated account.
 // MITRE ATT&CK: T1566.004
 // Tuning: Verify approved dial-in bridges, partner guest tenants, and consumer test accounts before treating these calls as suspicious.
+// Tags: collaboration-response, teams, teams-calls, call, custom-detection, tier-2
+// Search terms: links, calls, started, consumer, pstn, unauthenticated, switched, telephone, callactivityevents, callid, calljoinurl, callname, calltype
 // ----------------------------------------------------------------------------
 CallActivityEvents
 | where ActivityTimestamp >= ago(7d)
@@ -77,6 +83,8 @@ CallActivityEvents
 // What it catches: A platform, tenant, and membership summary of call activity started by non-Entra accounts in the last seven days.
 // MITRE ATT&CK: N/A (triage)
 // Tuning: Platform and tenant labels depend on Teams client telemetry; review any unexpected platform or tenant combination with the business owner before escalating.
+// Tags: collaboration-response, teams, teams-calls, call, hunting-only, tier-2
+// Search terms: non-entra, call, platform, tenant, membership, summary, entra, callactivityevents, callid, calls
 // ----------------------------------------------------------------------------
 CallActivityEvents
 | where ActivityTimestamp >= ago(7d)
@@ -98,6 +106,8 @@ CallActivityEvents
 // What it catches: Teams messages in the last seven days whose snippet mentions passwords, MFA or verification codes, payment terms, or gift cards.
 // MITRE ATT&CK: T1552, T1566
 // Tuning: MessageSnippet is a short excerpt and keyword matches are noisy; review thread context, sender relationship, and business purpose, and confirm message-content retention in your tenant before relying on this sweep.
+// Tags: collaboration-response, teams, message-contents, mfa, bec, hunting-only, tier-2
+// Search terms: sensitive-message, keyword, sweep, credentials, mfa, codes, password, passcode, one-time, verification, code, gift, card, messagecontents
 // ----------------------------------------------------------------------------
 MessageContents
 | where Timestamp >= ago(7d)
@@ -112,6 +122,8 @@ MessageContents
 // What it catches: Teams messages in the last seven days from consumer email domains whose snippet includes a link or credential, MFA, payment, or gift-card terms.
 // MITRE ATT&CK: T1566
 // Tuning: Consumer-domain senders are often legitimate guests; confirm the sender's guest membership, the thread type, and the business context before escalating.
+// Tags: collaboration-response, teams, message-contents, mfa, bec, office, custom-detection, tier-2
+// Search terms: consumer-domain, senders, posting, links, credential, terms, gmail.com, outlook.com, hotmail.com, yahoo.com, icloud.com, proton.me, http, messagecontents
 // ----------------------------------------------------------------------------
 MessageContents
 | where Timestamp >= ago(7d)
@@ -127,6 +139,8 @@ MessageContents
 // What it catches: Senders whose messages in the last seven days reach at least 100 messages across at least 10 threads.
 // MITRE ATT&CK: N/A (triage)
 // Tuning: Raise or lower the message and thread thresholds for announcement accounts, bots, and automated notification senders; confirm the sender role before flagging volume.
+// Tags: collaboration-response, teams, message-contents, hunting-only, tier-2
+// Search terms: high-volume, message, senders, many, threads, whose, messagecontents, messagesnippet, messages
 // ----------------------------------------------------------------------------
 MessageContents
 | where Timestamp >= ago(7d)
@@ -142,6 +156,8 @@ MessageContents
 // What it catches: Channel and chat threads in the last seven days whose messages repeatedly mention credentials, verification codes, or payment terms.
 // MITRE ATT&CK: T1566
 // Tuning: Thread counts depend on message volume and retention; review channel membership, guest senders, and the sampled snippet before escalation.
+// Tags: collaboration-response, teams, message-contents, bec, hunting-only, tier-3
+// Search terms: threads, repeated, credential, payment, keywords, channel, password, verification, code, one-time, gift, card, wire, messagecontents
 // ----------------------------------------------------------------------------
 MessageContents
 | where Timestamp >= ago(7d)
@@ -166,6 +182,8 @@ MessageContents
 // What it catches: Defender disruption and response events from the last seven days, including action request outcomes, blocks, preventions, and policy updates with device, policy, alert, and failure context.
 // MITRE ATT&CK: N/A (triage)
 // Tuning: The Preview action request ReportType values depend on tenant onboarding; confirm which ReportType values are populated before enabling a detection.
+// Tags: collaboration-response, teams, response-actions, defender-tamper, response-action, custom-detection, tier-2
+// Search terms: defender, response, action, policy, disruption, seven, actionrequestsucceeded, actionrequestfailed, actionrequestskipped, policyupdated, prevented, blocked, alertid
 // ----------------------------------------------------------------------------
 DisruptionAndResponseEvents
 | where Timestamp >= ago(7d)
@@ -180,6 +198,8 @@ DisruptionAndResponseEvents
 // What it catches: Devices with active block or prevent events, failed or skipped Defender response requests, or events where the disruption policy was off in the last seven days.
 // MITRE ATT&CK: N/A (triage)
 // Tuning: Confirm ReportType and IsPolicyOn values in your tenant before relying on failure counts; DeviceName is the reporting device for action request events.
+// Tags: collaboration-response, teams, response-actions, defender-tamper, response-action, hunting-only, tier-3
+// Search terms: block, failed, skipped, response, active, prevent, blocked, prevented, actionrequestfailed, actionrequestskipped, disruptionandresponseevents
 // ----------------------------------------------------------------------------
 DisruptionAndResponseEvents
 | where Timestamp >= ago(7d)

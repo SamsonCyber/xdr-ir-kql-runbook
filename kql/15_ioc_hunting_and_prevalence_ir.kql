@@ -36,6 +36,8 @@
 // What it catches: SHA-256 hashes ranked by device count, execution count, and first and last seen times.
 // MITRE ATT&CK: N/A (triage)
 // Tuning: Order by DeviceCount ascending after the first pass to find rare binaries.
+// Tags: ioc-prevalence, threat-hunting, device-inventory, process-events, prevalence, hunting-only, tier-2
+// Search terms: tenant, sha-256, prevalence, executions, hashes, ranked, devicecount, deviceinfo, deviceprocessevents
 // ----------------------------------------------------------------------------
 DeviceProcessEvents
 | where Timestamp >= ago(30d)
@@ -57,6 +59,8 @@ DeviceProcessEvents
 // What it catches: Process executions whose SHA-256 appears on two devices or fewer in the tenant.
 // MITRE ATT&CK: T1204.002
 // Tuning: Widen the DeviceCount threshold for larger fleets. Hash reuse across paths is expected for signed binaries.
+// Tags: ioc-prevalence, threat-hunting, process-events, prevalence, hunting-only, tier-3
+// Search terms: single-host, sha-256, hashes, execution, detail, executions, devicecount, deviceprocessevents
 // ----------------------------------------------------------------------------
 DeviceProcessEvents
 | where Timestamp >= ago(30d)
@@ -80,6 +84,8 @@ DeviceProcessEvents
 // What it catches: Process file names ranked by device count, execution count, and distinct hashes.
 // MITRE ATT&CK: N/A (triage)
 // Tuning: Compare Hashes to DeviceCount to spot one binary name running many different hashes.
+// Tags: ioc-prevalence, threat-hunting, process-events, prevalence, hunting-only, tier-2
+// Search terms: file-name, prevalence, fleet, ranked, execution, distinct, devicecount, deviceprocessevents
 // ----------------------------------------------------------------------------
 DeviceProcessEvents
 | where Timestamp >= ago(30d)
@@ -94,6 +100,8 @@ DeviceProcessEvents
 // What it catches: Process executions whose file name appears on two devices or fewer in the tenant.
 // MITRE ATT&CK: T1204.002
 // Tuning: File names alone are weaker than hashes. Use with 15.2 for confirmation.
+// Tags: ioc-prevalence, threat-hunting, process-events, prevalence, hunting-only, tier-3
+// Search terms: execution, detail, executions, whose, appears, fewer, devicecount, deviceprocessevents
 // ----------------------------------------------------------------------------
 DeviceProcessEvents
 | where Timestamp >= ago(30d)
@@ -123,6 +131,8 @@ DeviceProcessEvents
 // What it catches: Public remote IPs ranked by device count and connection count, using the sensor Public classification.
 // MITRE ATT&CK: N/A (triage)
 // Tuning: RemoteIPType == Public excludes private and link-local ranges. Extend exclusions to match your internal address plan.
+// Tags: ioc-prevalence, threat-hunting, network-events, prevalence, hunting-only, tier-2
+// Search terms: remote, prevalence, ips, ranked, connection, sensor, connectionsuccess, connectionfailed, devicecount, devicenetworkevents
 // ----------------------------------------------------------------------------
 DeviceNetworkEvents
 | where Timestamp >= ago(30d)
@@ -140,6 +150,8 @@ DeviceNetworkEvents
 // What it catches: Successful outbound connections to public IPs seen on two devices or fewer, with the initiating process.
 // MITRE ATT&CK: T1071.001
 // Tuning: CDN and cloud edges can be rare in small tenants. Cross-check with domain and hash context.
+// Tags: ioc-prevalence, threat-hunting, network-events, c2, prevalence, hunting-only, tier-3
+// Search terms: remote, connections, context, successful, outbound, ips, connectionsuccess, devicecount, devicenetworkevents
 // ----------------------------------------------------------------------------
 DeviceNetworkEvents
 | where Timestamp >= ago(30d)
@@ -165,6 +177,8 @@ DeviceNetworkEvents
 // What it catches: Destination host names extracted from RemoteUrl ranked by device count and process spread.
 // MITRE ATT&CK: N/A (triage)
 // Tuning: URL-only telemetry captures HTTP and HTTPS. Raw socket destinations stay on RemoteIP.
+// Tags: ioc-prevalence, threat-hunting, network-events, prevalence, hunting-only, tier-2
+// Search terms: remote, domain, prevalence, urls, extracted, ranked, a-za-z, devicecount, devicenetworkevents
 // ----------------------------------------------------------------------------
 DeviceNetworkEvents
 | where Timestamp >= ago(30d)
@@ -182,6 +196,8 @@ DeviceNetworkEvents
 // What it catches: Full RemoteUrl values ranked by device count, to separate common update endpoints from single-use payload URLs.
 // MITRE ATT&CK: N/A (triage)
 // Tuning: Strip query strings in your own copy if analytics URLs dominate the list.
+// Tags: ioc-prevalence, threat-hunting, network-events, prevalence, hunting-only, tier-2
+// Search terms: remote, url, prevalence, full, urls, ranked, devicecount, devicenetworkevents
 // ----------------------------------------------------------------------------
 DeviceNetworkEvents
 | where Timestamp >= ago(30d)
@@ -197,6 +213,8 @@ DeviceNetworkEvents
 // What it catches: RemoteUrl values requested by two devices or fewer, with the initiating process and account.
 // MITRE ATT&CK: T1071.001
 // Tuning: Request paths with per-session identifiers are always rare. Look at the host and process, not only the full URL.
+// Tags: ioc-prevalence, threat-hunting, network-events, c2, prevalence, hunting-only, tier-3
+// Search terms: remote, url, context, requested, fewer, initiating, devicecount, devicenetworkevents
 // ----------------------------------------------------------------------------
 DeviceNetworkEvents
 | where Timestamp >= ago(30d)
@@ -228,6 +246,8 @@ DeviceNetworkEvents
 // What it catches: Hashes whose earliest sighting in a 90-day baseline falls inside the last seven days.
 // MITRE ATT&CK: T1204.002
 // Tuning: A hash absent from the baseline window can still be older than 90 days. Extend the 90-day baseline for stable tenants.
+// Tags: ioc-prevalence, threat-hunting, process-events, baseline, prevalence, hunting-only, tier-2
+// Search terms: first-seen, sha-256, hash, tenant, hashes, whose, devicecount, deviceprocessevents
 // ----------------------------------------------------------------------------
 DeviceProcessEvents
 | where Timestamp >= ago(90d)
@@ -245,6 +265,8 @@ DeviceProcessEvents
 // What it catches: Remote IPs and URL host names whose earliest sighting in a 90-day baseline falls inside the last seven days.
 // MITRE ATT&CK: T1071.001
 // Tuning: New cloud edges appear daily. Triage the host against allowlists and pair with the process list.
+// Tags: ioc-prevalence, threat-hunting, network-events, baseline, c2, prevalence, hunting-only, tier-3
+// Search terms: first-seen, remote, url, tenant, ips, whose, ipv4, a-za-z, urlhost, devicecount, devicenetworkevents
 // ----------------------------------------------------------------------------
 union (
     // First-seen IP pass: earliest observation per address across the baseline.
@@ -284,6 +306,8 @@ union (
 // What it catches: Process creations whose SHA-256 or SHA-1 is in the analyst-supplied indicator sets.
 // MITRE ATT&CK: T1204.002
 // Tuning: Placeholder IOCs only: replace the all-zero hashes with incident values before hunting, or the query cannot hit.
+// Tags: ioc-prevalence, threat-hunting, process-events, ioc, custom-detection, tier-1
+// Search terms: sha-256, sha-1, ioc, list, hits, creation, deviceprocessevents
 // ----------------------------------------------------------------------------
 DeviceProcessEvents
 | where Timestamp >= ago(30d)
@@ -299,6 +323,8 @@ DeviceProcessEvents
 // What it catches: Network events to a listed IPv4, URL, or domain including subdomains of a listed domain.
 // MITRE ATT&CK: T1071.001
 // Tuning: Placeholder IOCs only: replace 203.0.113.x, example.invalid, and the placeholder URL with incident values before hunting, or the query cannot hit. Domain matching escapes literal dots and enforces label boundaries, so escape regex metacharacters if you add exotic domains.
+// Tags: ioc-prevalence, threat-hunting, network-events, ioc, custom-detection, tier-1
+// Search terms: ipv4, domain, url, ioc, list, hits, https, example.invalid, payload.bin, a-z0-9-, example, invalid, malicious
 // ----------------------------------------------------------------------------
 DeviceNetworkEvents
 | where Timestamp >= ago(30d)
@@ -314,6 +340,8 @@ DeviceNetworkEvents
 // What it catches: Every hit on the hash, IP, domain, and URL indicator sets across five telemetry tables, normalized into one timeline.
 // MITRE ATT&CK: T1204.002, T1071.001
 // Tuning: Placeholder IOCs only: replace the all-zero hashes, 203.0.113.x, example.invalid, and the placeholder URL with incident values before hunting, or the query cannot hit. Trim tables you do not onboard to reduce cost.
+// Tags: ioc-prevalence, threat-hunting, device-events, file-events, image-load-events, network-events, process-events, timeline, hunting-only, tier-2
+// Search terms: multi-table, ioc, sweep, image, every, hit, deviceprocessevents, devicefileevents, deviceimageloadevents, https, example.invalid, payload.bin, a-z0-9-, deviceevents
 // ----------------------------------------------------------------------------
 union (
     // Hash indicator lists drive the process, file, image, and generic event branches.
@@ -366,6 +394,8 @@ union (
 // What it catches: Loaded module hashes ranked by device count and load count, with the first and last load time.
 // MITRE ATT&CK: N/A (triage)
 // Tuning: Exclude the Windows and Program Files system paths to surface sideloaded or user profile modules.
+// Tags: ioc-prevalence, threat-hunting, image-load-events, driver, prevalence, hunting-only, tier-2
+// Search terms: image, load, sha-256, prevalence, fleet, loaded, devicecount, deviceimageloadevents
 // ----------------------------------------------------------------------------
 DeviceImageLoadEvents
 | where Timestamp >= ago(30d)
@@ -381,6 +411,8 @@ DeviceImageLoadEvents
 // What it catches: A process whose hash is on the IOC list and is rare in the tenant, that then makes a public outbound connection within one hour, with IOC network matches flagged.
 // MITRE ATT&CK: T1204.002, T1071.001
 // Tuning: Placeholder IOCs only: replace the all-zero hashes, 203.0.113.x, example.invalid, and the placeholder URL with incident values before hunting, or the query cannot hit. Widen the one-hour correlation window for slow loaders.
+// Tags: ioc-prevalence, threat-hunting, network-events, process-events, prevalence, ioc, attack-chain, hunting-only, tier-4
+// Search terms: high-confidence, ioc, hit, correlated, outbound, whose, connectionsuccess, https, example.invalid, payload.bin, a-z0-9-, example, invalid, devicecount
 // ----------------------------------------------------------------------------
 DeviceProcessEvents
 | where Timestamp >= ago(30d)
@@ -416,6 +448,8 @@ DeviceProcessEvents
 // What it catches: Per-device and per-account counts of rare-hash executions, which surfaces accounts or hosts running unusual binaries.
 // MITRE ATT&CK: N/A (triage)
 // Tuning: Join a watchlist of privileged accounts to rank those first.
+// Tags: ioc-prevalence, threat-hunting, process-events, prevalence, hunting-only, tier-3
+// Search terms: prevalence, per-device, per-account, counts, rare-hash, executions, devicecount, deviceprocessevents
 // ----------------------------------------------------------------------------
 DeviceProcessEvents
 | where Timestamp >= ago(30d)

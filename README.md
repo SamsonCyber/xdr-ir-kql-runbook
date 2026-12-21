@@ -6,9 +6,10 @@ General Microsoft Defender XDR incident response playbook and Advanced Hunting K
 - **196 Hunting-Only** queries for joins, unions, baselines, prevalence, timelines, and deep correlations.
 - **111 named sections** across file banners, section maps, and the generated query index.
 - **No `let` declarations**: every query is table-first, uses inline `ago()` or `datetime()` filters, and inlines lists, thresholds, and subqueries.
+- **Searchable tags**: every query carries `// Tags:` and `// Search terms:` metadata, indexed in `docs/QUERY_TAGS.md`.
 - **Pure Defender XDR schema** grounded in `schema/xdr_tables.json` from Microsoft Learn; all 66 schema tables are referenced by the library.
 - **No Sentinel-only tables** and no executable containment logic.
-- **Static checks built in**: header, section, comment, no-let, and syntax validation; generated-doc freshness; repository QA; and MITRE coverage.
+- **Static checks built in**: header, section, comment, tag, search-term, no-let, and syntax validation; generated-doc freshness; repository QA; and MITRE coverage.
 
 ## Contents
 
@@ -43,6 +44,7 @@ General Microsoft Defender XDR incident response playbook and Advanced Hunting K
 | `docs/QUERY_EXAMPLES.md` | Worked investigations using real query IDs |
 | `docs/CLOUD_WORKLOAD_AND_EXPOSURE_GUIDE.md` | File 18 cloud workload, exposure, behavior, data security, and AI agent guide |
 | `docs/QUERY_INDEX.md` | Generated per-query catalog grouped by file and section |
+| `docs/QUERY_TAGS.md` | Generated tag vocabulary and per-query tags and search terms |
 | `docs/QUERY_PROGRESSION.md` | Generated tier-first path from broad sweeps to deep, specific hunts |
 | `docs/MITRE_COVERAGE.md` | Generated ATT&CK technique coverage map |
 | `docs/QUERY_AUTHORING_STANDARD.md` | Banner, section, query header, inline comment, tier, classification, and KQL hygiene rules |
@@ -95,7 +97,7 @@ General Microsoft Defender XDR incident response playbook and Advanced Hunting K
 | `kql/25_ir_scenario_gap_fill_ir.kql` | 17 | 6 | 11 | USB and PnP activity, cryptomining, HTML smuggling, DCSync, AS-REP, PIM, source control, sharing, mailbox delegation, QR lures, Unix privilege escalation, mass deletion, Conditional Access, device enrollment |
 | **Total** | **421** | **225** | **196** | |
 
-`kql/README.md` contains the full file catalog, per-file tier counts, and all named section titles. `docs/QUERY_INDEX.md` maps every query ID to its section, classification, MITRE mapping, and description. `docs/QUERY_PROGRESSION.md` lists all queries by tier, from broad Tier 1 sweeps to deep Tier 4 hunts.
+`kql/README.md` contains the full file catalog, per-file tier counts, and all named section titles. `docs/QUERY_INDEX.md` maps every query ID to its section, classification, MITRE mapping, and description. `docs/QUERY_TAGS.md` provides the tag vocabulary and every query's tags and search terms. `docs/QUERY_PROGRESSION.md` lists all queries by tier, from broad Tier 1 sweeps to deep Tier 4 hunts.
 
 ## How the Library Is Sectioned and Commented
 
@@ -140,7 +142,7 @@ python scripts/check_repo.py
 Current state:
 
 - Validator: **421 queries, 225 CustomDetection-Ready, 196 Hunting-Only, 0 errors, 0 warnings**; every query is no-let.
-- Generated docs: `docs/QUERY_INDEX.md`, `docs/MITRE_COVERAGE.md`, `docs/QUERY_PROGRESSION.md`, and `kql/README.md` are fresh.
+- Generated docs: `docs/QUERY_INDEX.md`, `docs/QUERY_TAGS.md`, `docs/MITRE_COVERAGE.md`, `docs/QUERY_PROGRESSION.md`, and `kql/README.md` are fresh.
 - Repository QA: `scripts/check_repo.py` passes with 0 failures.
 - Audit: `research/NO_LET_AND_COVERAGE_AUDIT.md` records the no-let rewrite and coverage audit. `research/IR_SCENARIO_PASS_AUDIT.md` records the independent full scenario pass audit. `docs/IR_SCENARIO_MASTER_LIST.md` records the full scenario coverage pass and its documented telemetry gaps.
 

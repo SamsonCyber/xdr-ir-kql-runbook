@@ -41,6 +41,8 @@
 // What it catches: New or changed values in Run, RunOnce, and Policies Run keys.
 // MITRE ATT&CK: T1547.001
 // Tuning: Exclude known software deployment writers after the first week.
+// Tags: persistence, autoruns, registry-events, run-key, custom-detection, tier-1
+// Search terms: run, runonce, registry, key, writes, changed, registryvalueset, registrykeycreated, currentversion, policies, explorer, deviceregistryevents
 // ----------------------------------------------------------------------------
 DeviceRegistryEvents
 | where Timestamp >= ago(30d)
@@ -54,6 +56,8 @@ DeviceRegistryEvents
 // What it catches: Files created, renamed, or modified in a user or all-users Startup folder.
 // MITRE ATT&CK: T1547.001
 // Tuning: Exclude managed software deployment writers by parent process; review any script or shortcut dropped here from a user path.
+// Tags: persistence, autoruns, file-events, startup-folder, masquerading, custom-detection, tier-1
+// Search terms: startup, folder, drops, created, renamed, modified, filecreated, filemodified, filerenamed, menu, programs, devicefileevents
 // ----------------------------------------------------------------------------
 DeviceFileEvents
 | where Timestamp >= ago(30d)
@@ -73,6 +77,8 @@ DeviceFileEvents
 // What it catches: ImagePath, ServiceDll, or FailureCommand writes under the Services hive.
 // MITRE ATT&CK: T1543.003
 // Tuning: Baseline service installs from your patch and agent tooling.
+// Tags: persistence, autoruns, registry-events, service-persistence, custom-detection, tier-2
+// Search terms: service, registry, written, imagepath, servicedll, failurecommand, registryvalueset, registrykeycreated, system, currentcontrolset, services, registryvaluename
 // ----------------------------------------------------------------------------
 DeviceRegistryEvents
 | where Timestamp >= ago(30d)
@@ -87,6 +93,8 @@ DeviceRegistryEvents
 // What it catches: sc create, sc config, and New-Service executions.
 // MITRE ATT&CK: T1543.003
 // Tuning: Exclude approved installer and deployment accounts; prioritize services whose command line points at user-writable or temp paths.
+// Tags: persistence, autoruns, process-events, recon, psexec, service-persistence, custom-detection, tier-2
+// Search terms: service, creation, reconfiguration, create, config, new-service, bnew-service, deviceprocessevents
 // ----------------------------------------------------------------------------
 DeviceProcessEvents
 | where Timestamp >= ago(30d)
@@ -99,6 +107,8 @@ DeviceProcessEvents
 // What it catches: Writes under the TaskCache Tree and Tasks keys.
 // MITRE ATT&CK: T1053.005
 // Tuning: Updaters rewrite TaskCache values often; baseline the task folders your software management tool owns.
+// Tags: persistence, autoruns, registry-events, scheduled-task, custom-detection, tier-2
+// Search terms: scheduled, task, registry, writes, taskcache, tree, registryvalueset, registrykeycreated, registrykeydeleted, deviceregistryevents
 // ----------------------------------------------------------------------------
 DeviceRegistryEvents
 | where Timestamp >= ago(30d)
@@ -112,6 +122,8 @@ DeviceRegistryEvents
 // What it catches: schtasks create or change and PowerShell task registration calls.
 // MITRE ATT&CK: T1053.005
 // Tuning: Exclude the endpoint management account once its task history is reviewed; keep user-context task creation at higher tier.
+// Tags: persistence, autoruns, process-events, powershell, scheduled-task, custom-detection, tier-2
+// Search terms: scheduled, task, creation, schtasks, create, powershell, register-scheduledtask, new-scheduledtask, deviceprocessevents
 // ----------------------------------------------------------------------------
 DeviceProcessEvents
 | where Timestamp >= ago(30d)
@@ -130,6 +142,8 @@ DeviceProcessEvents
 // What it catches: mofcomp, WMI event registration cmdlets, and subscription class names.
 // MITRE ATT&CK: T1047, T1546.003
 // Tuning: Rare in managed estates; confirm whether application control blocks mofcomp and subscription cmdlets in your build.
+// Tags: persistence, autoruns, process-events, wmi-persistence, custom-detection, tier-2
+// Search terms: wmi, subscription, mofcomp, registration, cmdlets, class, register-wmievent, register-cimindicationevent, eventfilter, commandlineeventconsumer, activescripteventconsumer, root
 // ----------------------------------------------------------------------------
 DeviceProcessEvents
 | where Timestamp >= ago(30d)
@@ -143,6 +157,8 @@ DeviceProcessEvents
 // What it catches: mofcomp execution on a device within minutes of a MOF file write.
 // MITRE ATT&CK: T1047, T1546.003
 // Tuning: Software installs can drop a MOF and run mofcomp together; exclude known management binaries after baseline.
+// Tags: persistence, autoruns, file-events, process-events, lolbin, wmi-persistence, masquerading, hunting-only, tier-3
+// Search terms: wmi, compilation, paired, mof, drop, mofcomp, filecreated, filemodified, filerenamed, devicefileevents, deviceprocessevents
 // ----------------------------------------------------------------------------
 // Stage 1: collect mofcomp executions with the process context needed to match a file write.
 DeviceProcessEvents
@@ -166,6 +182,8 @@ DeviceProcessEvents
 // What it catches: Writes to Winlogon values that launch programs at logon.
 // MITRE ATT&CK: T1547.004
 // Tuning: Baseline hypervisor, accessibility, and remote support tools that write these values; any other writer is high interest.
+// Tags: persistence, autoruns, registry-events, custom-detection, tier-2
+// Search terms: winlogon, shell, userinit, notify, writes, launch, registryvalueset, registrykeycreated, microsoft, windows, currentversion, appsetup, vmapplet
 // ----------------------------------------------------------------------------
 DeviceRegistryEvents
 | where Timestamp >= ago(30d)
@@ -180,6 +198,8 @@ DeviceRegistryEvents
 // What it catches: Debugger, GlobalFlag, and SilentProcessExit values written under IFEO.
 // MITRE ATT&CK: T1546.012
 // Tuning: Some debuggers and compatibility shims write IFEO values; check the writer path and signer before escalating.
+// Tags: persistence, autoruns, registry-events, custom-detection, tier-2
+// Search terms: image, execution, options, injection, debugger, globalflag, registryvalueset, registrykeycreated, registrykey, registryvaluename, deviceregistryevents
 // ----------------------------------------------------------------------------
 DeviceRegistryEvents
 | where Timestamp >= ago(30d)
@@ -195,6 +215,8 @@ DeviceRegistryEvents
 // What it catches: AppInit_DLLs and LoadAppInit_DLLs writes for 32-bit or 64-bit hosts.
 // MITRE ATT&CK: T1546.010
 // Tuning: AppInit_DLLs is rarely written on modern builds; treat any write outside a known compatibility tool as suspicious.
+// Tags: persistence, autoruns, registry-events, custom-detection, tier-2
+// Search terms: appinit_dlls, loadappinit_dlls, writes, bit, registryvalueset, registrykeycreated, windows, currentversion, deviceregistryevents
 // ----------------------------------------------------------------------------
 DeviceRegistryEvents
 | where Timestamp >= ago(30d)
@@ -209,6 +231,8 @@ DeviceRegistryEvents
 // What it catches: InprocServer32, LocalServer32, and TreatAs writes under Classes CLSID.
 // MITRE ATT&CK: T1546.015
 // Tuning: Scope to HKCU Classes first for low noise, then add HKLM after review.
+// Tags: persistence, autoruns, registry-events, com-hijack, custom-detection, tier-2
+// Search terms: com, clsid, hijacking, writes, inprocserver32, localserver32, registryvalueset, registrykeycreated, software, classes, registrykey, deviceregistryevents
 // ----------------------------------------------------------------------------
 DeviceRegistryEvents
 | where Timestamp >= ago(30d)
@@ -223,6 +247,8 @@ DeviceRegistryEvents
 // What it catches: Writes to Security Packages, Authentication Packages, or Notification Packages.
 // MITRE ATT&CK: T1547.005
 // Tuning: Package installs and backup agents may update these lists; compare the written package name against approved security tooling.
+// Tags: persistence, autoruns, registry-events, custom-detection, tier-2
+// Search terms: lsa, security, authentication, package, writes, packages, registryvalueset, registrykeycreated, control, notification, deviceregistryevents
 // ----------------------------------------------------------------------------
 DeviceRegistryEvents
 | where Timestamp >= ago(30d)
@@ -237,6 +263,8 @@ DeviceRegistryEvents
 // What it catches: Registry writes under the print processor, monitor, and providers keys.
 // MITRE ATT&CK: T1547.012
 // Tuning: Print driver installs write these keys; correlate with driver install windows and print spooler events.
+// Tags: persistence, autoruns, registry-events, custom-detection, tier-2
+// Search terms: print, processor, monitor, registry, writes, providers, registryvalueset, registrykeycreated, control, environments, monitors, deviceregistryevents
 // ----------------------------------------------------------------------------
 DeviceRegistryEvents
 | where Timestamp >= ago(30d)
@@ -256,6 +284,8 @@ DeviceRegistryEvents
 // What it catches: bitsadmin and Start-BitsTransfer job creation.
 // MITRE ATT&CK: T1197
 // Tuning: Some management tools use bitsadmin or Start-BitsTransfer; allowlist by account and job destination after review.
+// Tags: persistence, autoruns, process-events, lolbin, bits-job, custom-detection, tier-2
+// Search terms: bits, transfer, job, bitsadmin, start-bitstransfer, creation, deviceprocessevents
 // ----------------------------------------------------------------------------
 DeviceProcessEvents
 | where Timestamp >= ago(30d)
@@ -268,6 +298,8 @@ DeviceProcessEvents
 // What it catches: Creation or modification of authorized_keys files in any .ssh folder.
 // MITRE ATT&CK: T1098.004
 // Tuning: Git, backup, and admin tooling can write authorized_keys; exclude known management accounts and read the key value.
+// Tags: persistence, autoruns, file-events, ssh, masquerading, custom-detection, tier-2
+// Search terms: ssh, authorized_keys, writes, creation, modification, folder, filecreated, filemodified, filerenamed, devicefileevents
 // ----------------------------------------------------------------------------
 DeviceFileEvents
 | where Timestamp >= ago(30d)
@@ -282,6 +314,8 @@ DeviceFileEvents
 // What it catches: Writes to current user or all users PowerShell profile scripts.
 // MITRE ATT&CK: T1546.013
 // Tuning: Helpdesk and developer tooling often create profile scripts; baseline known profile paths per user group.
+// Tags: persistence, autoruns, file-events, powershell, script, masquerading, custom-detection, tier-2
+// Search terms: powershell, profile, script, writes, current, scripts, filecreated, filemodified, filerenamed, profile.ps1, microsoft.powershell_profile.ps1, microsoft.vscode_profile.ps1, windowspowershell, devicefileevents
 // ----------------------------------------------------------------------------
 DeviceFileEvents
 | where Timestamp >= ago(30d)
@@ -296,6 +330,8 @@ DeviceFileEvents
 // What it catches: manifest.json files written into browser Extensions directories.
 // MITRE ATT&CK: T1176
 // Tuning: Allow known extension update paths for managed browsers.
+// Tags: persistence, autoruns, file-events, browser, masquerading, browser-extension, custom-detection, tier-2
+// Search terms: browser, extension, manifest, writes, manifest.json, written, filecreated, filemodified, filerenamed, extensions, devicefileevents
 // ----------------------------------------------------------------------------
 DeviceFileEvents
 | where Timestamp >= ago(30d)
@@ -316,6 +352,8 @@ DeviceFileEvents
 // What it catches: Devices with several persistence mechanisms written in the same day.
 // MITRE ATT&CK: T1547, T1543.003, T1053.005, T1546.003
 // Tuning: Summary counts include benign installs; keep the persistence type filter tight to the combinations you consider high risk.
+// Tags: persistence, autoruns, file-events, process-events, registry-events, masquerading, hunting-only, tier-4
+// Search terms: persistence, bundle, summary, several, mechanisms, written, registryvalueset, registrykeycreated, currentversion, policies, explorer, registryrunkey, system, devicefileevents
 // ----------------------------------------------------------------------------
 // Stage 1: normalize each persistence source into the same columns before the union.
 union
@@ -360,6 +398,8 @@ union
 // What it catches: schtasks or Register-ScheduledTask runs near a new file in System32 Tasks.
 // MITRE ATT&CK: T1053.005
 // Tuning: Confirm the task file path matches your Windows build; WOW64 task paths differ on 32-bit components.
+// Tags: persistence, autoruns, file-events, process-events, scheduled-task, masquerading, hunting-only, tier-3
+// Search terms: scheduled, task, paired, creation, schtasks, register-scheduledtask, create, new-scheduledtask, filecreated, filemodified, filerenamed, windows, system32, devicefileevents
 // ----------------------------------------------------------------------------
 // Stage 1: capture task creation or change command lines with the time and account.
 DeviceProcessEvents

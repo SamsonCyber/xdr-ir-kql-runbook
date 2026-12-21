@@ -34,6 +34,8 @@
 // What it catches: Account, source IP, and application combinations with repeated failed sign-ins in the last seven days.
 // MITRE ATT&CK: T1110.003, T1078.004
 // Tuning: Raise the failure threshold for shared egress IPs, VPN concentrators, and service accounts with stale credentials.
+// Tags: identity-events, entra-id, entra-signin, password-spray, signin, custom-detection, tier-1
+// Search terms: failed, sign-in, spikes, application, combinations, repeated, entraidsigninevents
 // ----------------------------------------------------------------------------
 EntraIdSignInEvents
 | where Timestamp >= ago(7d)
@@ -49,6 +51,8 @@ EntraIdSignInEvents
 // What it catches: Successful sign-ins by guest or external users and sign-ins from unmanaged or noncompliant devices.
 // MITRE ATT&CK: T1078.004
 // Tuning: Confirm approved guest collaboration and bring-your-own-device flows; some unmanaged-device fields are unset for non-device scenarios.
+// Tags: identity-events, entra-id, entra-signin, signin, custom-detection, tier-1
+// Search terms: guest, unmanaged-device, sign-ins, successful, unmanaged, noncompliant, devicetrusttype, entraidsigninevents
 // ----------------------------------------------------------------------------
 EntraIdSignInEvents
 | where Timestamp >= ago(7d)
@@ -64,6 +68,8 @@ EntraIdSignInEvents
 // What it catches: Account, source IP, and application combinations with repeated failures followed by at least one success in the same seven-day window.
 // MITRE ATT&CK: T1110.003, T1078.004
 // Tuning: Require a higher failure count for shared egress IPs; review password resets, saved credentials, and travel before escalating.
+// Tags: identity-events, entra-id, entra-signin, signin, attack-chain, custom-detection, tier-2
+// Search terms: successful, sign-in, repeated, failures, application, combinations, entraidsigninevents
 // ----------------------------------------------------------------------------
 EntraIdSignInEvents
 | where Timestamp >= ago(7d)
@@ -78,6 +84,8 @@ EntraIdSignInEvents
 // What it catches: Latest directory inventory rows for enabled user accounts with empty EnrolledMfas or a missing AuthenticationMethod.
 // MITRE ATT&CK: T1078.004
 // Tuning: IdentityAccountInfo is a posture inventory, not a per-event detection; confirm federated, hybrid, and break-glass exceptions before reporting gaps.
+// Tags: identity-events, entra-id, identity-accounts, mfa, hunting-only, tier-2
+// Search terms: enabled, enrolled, mfa, authentication, method, latest, emailaddress, identityaccountinfo
 // ----------------------------------------------------------------------------
 IdentityAccountInfo
 | where Timestamp >= ago(7d)
@@ -100,6 +108,8 @@ IdentityAccountInfo
 // What it catches: Sign-ins with medium or high aggregated risk or a user risk state of at risk or confirmed compromised.
 // MITRE ATT&CK: T1078.004, T1078
 // Tuning: Risk levels depend on Entra ID P1 or P2 and tenant risk policies; confirm RiskState codes 4 and 5 before enabling.
+// Tags: identity-events, entra-id, entra-signin, signin, custom-detection, tier-2
+// Search terms: aggregated, risk, sign-ins, at-risk, confirmed, compromised, entraidsigninevents
 // ----------------------------------------------------------------------------
 EntraIdSignInEvents
 | where Timestamp >= ago(7d)
@@ -114,6 +124,8 @@ EntraIdSignInEvents
 // What it catches: Successful sign-in sessions that appear from at least two source IPs or countries within seven days.
 // MITRE ATT&CK: T1550.004, T1539
 // Tuning: Mobile networks, VPNs, and proxies can rotate IPs; require country spread or correlate with token issuer and device before escalating.
+// Tags: identity-events, entra-id, entra-signin, token-session, signin, custom-detection, tier-2
+// Search terms: session, identifiers, ips, countries, successful, sign-in, entraidsigninevents
 // ----------------------------------------------------------------------------
 EntraIdSignInEvents
 | where Timestamp >= ago(7d)
@@ -129,6 +141,8 @@ EntraIdSignInEvents
 // What it catches: Successful sign-ins with scripted HTTP, headless browser, or command-line client user agents.
 // MITRE ATT&CK: T1078.004
 // Tuning: Scripted clients may be sanctioned automation; match expected user agents, application IDs, and service accounts before alerting.
+// Tags: identity-events, entra-id, entra-signin, signin, browser, powershell, script, custom-detection, tier-2
+// Search terms: scripted, headless, client, agents, successful, sign-ins, python-requests, python-urllib, curl, wget, powershell, go-http-client, libwww-perl, entraidsigninevents
 // ----------------------------------------------------------------------------
 EntraIdSignInEvents
 | where Timestamp >= ago(7d)
@@ -144,6 +158,8 @@ EntraIdSignInEvents
 // What it catches: Service principal or application sign-in failures repeated from the same IP and country in the last seven days.
 // MITRE ATT&CK: T1110.003, T1078.004
 // Tuning: Raise the threshold for workload identities that call flaky resources; check expired secrets and certificates first.
+// Tags: identity-events, entra-id, service-principal-signin, oauth, signin, custom-detection, tier-2
+// Search terms: service, principal, sign-in, failures, resource, application, entraidspnsigninevents
 // ----------------------------------------------------------------------------
 EntraIdSpnSignInEvents
 | where Timestamp >= ago(7d)
@@ -165,6 +181,8 @@ EntraIdSpnSignInEvents
 // What it catches: Managed identity or confidential client sign-ins whose principals span multiple countries, many IPs, or repeated failures.
 // MITRE ATT&CK: T1078.004, T1550.001
 // Tuning: Outlier thresholds depend on workload architecture; confirm expected Azure egress ranges, user agents, and resource audiences per service principal.
+// Tags: identity-events, entra-id, service-principal-signin, signin, hunting-only, tier-3
+// Search terms: managed, identity, confidential, client, outlier, sign-ins, entraidspnsigninevents
 // ----------------------------------------------------------------------------
 EntraIdSpnSignInEvents
 | where Timestamp >= ago(7d)
@@ -182,6 +200,8 @@ EntraIdSpnSignInEvents
 // What it catches: Identity events with a failure result or failure reason repeated for an account, action type, application, and source IP.
 // MITRE ATT&CK: T1078.004, T1098
 // Tuning: ActionResult values are source-application specific; confirm the success vocabulary and expected failures for each connected identity provider.
+// Tags: identity-events, entra-id, custom-detection, tier-2
+// Search terms: failed, identity, action, failure, result, reason, success, succeeded, allowed, completed, identityevents
 // ----------------------------------------------------------------------------
 IdentityEvents
 | where Timestamp >= ago(7d)
@@ -197,6 +217,8 @@ IdentityEvents
 // What it catches: Identity events whose ActionType matches directory discovery verbs or high-risk role, credential, consent, authentication, or policy changes.
 // MITRE ATT&CK: T1087.004, T1098, T1556
 // Tuning: ActionType is the raw provider value; verify these regex terms against the tenant source application and pin exact values after review.
+// Tags: identity-events, entra-id, mfa, token-session, recon, hunting-only, tier-3
+// Search terms: reconnaissance-like, high-risk, identity, action, whose, directory, search, list, enumerat, discover, lookup, read, whoami, identityevents
 // ----------------------------------------------------------------------------
 IdentityEvents
 | where Timestamp >= ago(7d)
@@ -213,6 +235,8 @@ IdentityEvents
 // What it catches: Latest directory inventory rows for accounts that are high criticality, guest members, linked to another identity, or disabled or deleted (dormant).
 // MITRE ATT&CK: T1078.004
 // Tuning: IdentityAccountInfo has no last sign-in field, so disabled or deleted AccountStatus is used as the dormant indicator; adjust the CriticalityLevel cutoff to the tenant scale.
+// Tags: identity-events, entra-id, identity-accounts, signin, hunting-only, tier-2
+// Search terms: high-criticality, guest, linked, disabled, deleted, latest, emailaddress, identityaccountinfo, identityid, identitylinkby, identitylinkreason, identitylinktype
 // ----------------------------------------------------------------------------
 IdentityAccountInfo
 | where Timestamp >= ago(7d)

@@ -36,6 +36,8 @@
 // What it catches: Emails carrying executable, script, shortcut, disk image, or macro attachment types.
 // MITRE ATT&CK: T1566.001, T1204.002
 // Tuning: Remove document types used by approved business workflows after review.
+// Tags: email-collaboration, phishing, email-attachments, email-attachment, html-smuggling, script, custom-detection, tier-1
+// Search terms: inbound, email, high-risk, attachment, emails, carrying, vhdx, docm, dotm, xlsm, xltm, pptm, potm, emailattachmentinfo
 // ----------------------------------------------------------------------------
 EmailAttachmentInfo
 | where Timestamp >= ago(7d)
@@ -49,6 +51,8 @@ EmailAttachmentInfo
 // What it catches: Attachment hashes with a malware or phishing verdict, grouped by hash and extension.
 // MITRE ATT&CK: T1566.001, T1204.002
 // Tuning: Review hashes seen once before blocking; the summarize view collapses campaign volume.
+// Tags: email-collaboration, phishing, email-attachments, email-attachment, custom-detection, tier-2
+// Search terms: malicious, attachment, hashes, sender, delivery, context, emailattachmentinfo
 // ----------------------------------------------------------------------------
 EmailAttachmentInfo
 | where Timestamp >= ago(30d)
@@ -62,6 +66,8 @@ EmailAttachmentInfo
 // What it catches: URLs in email with a threat verdict, grouped by URL and URL domain.
 // MITRE ATT&CK: T1566.002, T1204.001
 // Tuning: Shortened and redirector URLs can collapse many final destinations into one domain.
+// Tags: email-collaboration, phishing, email-urls, email-url, custom-detection, tier-2
+// Search terms: email, urls, phishing, malware, verdict, threat, emailurlinfo, emails, urldomain, urlhits, urllocation
 // ----------------------------------------------------------------------------
 EmailUrlInfo
 | where Timestamp >= ago(7d)
@@ -75,6 +81,8 @@ EmailUrlInfo
 // What it catches: User clicks on URLs with a threat verdict and clicks that bypassed the warning page.
 // MITRE ATT&CK: T1566.002, T1204.001
 // Tuning: Allowed clicks may be benign redirects; verify the click action before escalation.
+// Tags: email-collaboration, phishing, url-clicks, email-url, custom-detection, tier-2
+// Search terms: safe, links, clicks, threat, urls, clicked-through, urlclickevents
 // ----------------------------------------------------------------------------
 UrlClickEvents
 | where Timestamp >= ago(7d)
@@ -95,6 +103,8 @@ UrlClickEvents
 // What it catches: Inbound phishing emails joined to remediation actions and user click records.
 // MITRE ATT&CK: T1566.002, T1078
 // Tuning: Correlate the same NetworkMessageId; clicks without a message ID may come from other workloads.
+// Tags: email-collaboration, phishing, email-events, email-post-delivery, url-clicks, email-url, hunting-only, tier-3
+// Search terms: phishing, verdict, post-delivery, url, clicks, inbound, phish, emaildirection, emailevents, emailpostdeliveryevents, urlclickevents
 // ----------------------------------------------------------------------------
 // Anchor the join on inbound mail with a phishing verdict, keeping message identity for later pivots.
 EmailEvents
@@ -124,6 +134,8 @@ EmailEvents
 // What it catches: External senders new to the tenant that email multiple recipients in a burst.
 // MITRE ATT&CK: T1566.001, T1585.002
 // Tuning: Raise thresholds for marketing senders and distribution list expansion.
+// Tags: email-collaboration, phishing, email-events, custom-detection, tier-2
+// Search terms: first-contact, inbound, senders, mailing, several, internal, emaildirection, emailevents, messages
 // ----------------------------------------------------------------------------
 EmailEvents
 | where Timestamp >= ago(7d)
@@ -138,6 +150,8 @@ EmailEvents
 // What it catches: Inbound mail where the visible From domain differs from the envelope sender domain.
 // MITRE ATT&CK: T1656, T1566.001
 // Tuning: Some mailing lists and relays rewrite the envelope sender; confirm with DMARC and SPF results.
+// Tags: email-collaboration, phishing, email-events, custom-detection, tier-2
+// Search terms: inbound, sender, header, mail, domain, mismatch, emaildirection, emailevents, messages
 // ----------------------------------------------------------------------------
 EmailEvents
 | where Timestamp >= ago(7d)
@@ -152,6 +166,8 @@ EmailEvents
 // What it catches: Inbound reply or forward subjects from external senders with weak authentication, first contact, or forwarding metadata.
 // MITRE ATT&CK: T1566.001, T1534
 // Tuning: Mailing list traffic and shared mailboxes can produce RE and FW traffic; exclude known senders.
+// Tags: email-collaboration, phishing, email-events, mailbox-rule, custom-detection, tier-2
+// Search terms: reply, forwarding, pattern, failed, authentication, contact, inbound, fail, emaildirection, emailevents, messages
 // ----------------------------------------------------------------------------
 EmailEvents
 | where Timestamp >= ago(14d)
@@ -167,6 +183,8 @@ EmailEvents
 // What it catches: Audit events for inbox rules, transport rules, or mailbox forwarding settings.
 // MITRE ATT&CK: T1098.002, T1564.008
 // Tuning: Admin change windows and approved mail flow tools may create rules; verify the account. Action and RawEventData field names are tenant and connector dependent; run the 30-day tenant ActionType probe and pin exact action values with in~ before converting to CustomDetection-Ready.
+// Tags: email-collaboration, phishing, cloud-app-events, cloud-admin, mailbox-rule, hunting-only, tier-2
+// Search terms: inbox, rule, creation, mailbox, forwarding, cloud, inboxrule, transportrule, forwardto, forwardasattachmentto, redirectto, delivertomailboxandforward, cloudappevents
 // ----------------------------------------------------------------------------
 CloudAppEvents
 | where Timestamp >= ago(30d)
@@ -187,6 +205,8 @@ CloudAppEvents
 // What it catches: A sender account that delivers many outbound emails to many recipients within one hour.
 // MITRE ATT&CK: T1564.008, T1078.004
 // Tuning: Exclude approved bulk senders, scanning services, and notification mailboxes.
+// Tags: email-collaboration, phishing, email-events, bec, custom-detection, tier-2
+// Search terms: compromised, outbound, send, burst, sender, delivers, delivered, junked, emaildirection, emailevents, messages
 // ----------------------------------------------------------------------------
 EmailEvents
 | where Timestamp >= ago(1d)
@@ -202,6 +222,8 @@ EmailEvents
 // What it catches: A sender delivering one email to fifty or more internal recipients.
 // MITRE ATT&CK: T1566.001, T1534
 // Tuning: Distribution list expansion can inflate recipient counts; review the list name.
+// Tags: email-collaboration, phishing, email-events, bec, custom-detection, tier-2
+// Search terms: mass, email, delivered, many, internal, recipients, inbound, intra-org, emaildirection, emailevents, messages
 // ----------------------------------------------------------------------------
 EmailEvents
 | where Timestamp >= ago(1d)
@@ -224,6 +246,8 @@ EmailEvents
 // What it catches: URLs shared in Teams messages that carry a phishing or malware verdict.
 // MITRE ATT&CK: T1566.002, T1204.001
 // Tuning: Message bodies are not exposed in MessageEvents; review links that appear in external threads.
+// Tags: email-collaboration, phishing, teams-urls, teams, custom-detection, tier-2
+// Search terms: teams, message, urls, threat, verdict, shared, messageurlinfo, messages, urldomain, urlhits
 // ----------------------------------------------------------------------------
 MessageUrlInfo
 | where Timestamp >= ago(7d)
@@ -237,6 +261,8 @@ MessageUrlInfo
 // What it catches: Teams messages with threat URLs joined to message metadata and post-delivery actions.
 // MITRE ATT&CK: T1566.002, T1204.001
 // Tuning: MessageEvents recipient data is an array; inspect RecipientDetails instead of parsing individual rows.
+// Tags: email-collaboration, phishing, teams-messages, teams-post-delivery, teams-urls, teams, hunting-only, tier-3
+// Search terms: teams, malicious, url, sender, thread, remediation, messageevents, messagepostdeliveryevents, messagesubject, messagethreattypes, messagetime, messageurlinfo, urldomain, urlseen
 // ----------------------------------------------------------------------------
 // Start from Teams URLs that carry a threat verdict, because the URL verdict is the reliable anchor.
 MessageUrlInfo
@@ -272,6 +298,8 @@ MessageUrlInfo
 // What it catches: A user click on a threat or clicked-through URL followed within 30 minutes by host traffic and a suspicious browser or Office child process for the same account.
 // MITRE ATT&CK: T1566.002, T1204.001, T1204.002
 // Tuning: Defender does not log form-field credential entry; use host traffic and post-click process activity as the endpoint signal.
+// Tags: email-collaboration, phishing, network-events, process-events, url-clicks, email-url, teams, office, hunting-only, tier-4
+// Search terms: threat, url, click, followed, matching, traffic, msedge.exe, chrome.exe, firefox.exe, iexplore.exe, outlook.exe, teams.exe, cmd.exe
 // ----------------------------------------------------------------------------
 // Normalize the clicked URL to a host so it can be matched against endpoint network destinations.
 UrlClickEvents
@@ -311,6 +339,8 @@ UrlClickEvents
 // What it catches: Inbound mail from sender domains or IPs with very low message volume in the last 30 days.
 // MITRE ATT&CK: T1585.002, T1583.001
 // Tuning: Adjust the low-volume threshold for tenant size and invalidate known bulk senders.
+// Tags: email-collaboration, phishing, email-events, prevalence, hunting-only, tier-3
+// Search terms: inbound, sender, domain, prevalence, outliers, mail, emaildirection, emailevents, messages
 // ----------------------------------------------------------------------------
 // Build a 30-day baseline of sender-domain volume and recipient reach before filtering individual mail.
 EmailEvents
@@ -343,6 +373,8 @@ EmailEvents
 // What it catches: Email attachment hashes joined to endpoint file events and process execution on the same device.
 // MITRE ATT&CK: T1566.001, T1204.002
 // Tuning: Inner joins keep only hashes observed on endpoints; left join on processes shows file-only deliveries.
+// Tags: email-collaboration, phishing, file-events, process-events, email-attachments, email-attachment, hunting-only, tier-3
+// Search terms: email, attachment, hash, observed, executed, endpoint, file-only, process-executed, devicefileevents, deviceprocessevents, emailattachmentinfo
 // ----------------------------------------------------------------------------
 // Anchor on attachment hashes so endpoint observations can be tied back to the delivering message.
 EmailAttachmentInfo
@@ -381,6 +413,8 @@ EmailAttachmentInfo
 // What it catches: Remediation actions applied to Teams messages that carried a threat verdict.
 // MITRE ATT&CK: T1566.002, T1564.008
 // Tuning: Confirm Action and ActionType values against Teams remediation history in your tenant.
+// Tags: email-collaboration, phishing, teams-post-delivery, teams, custom-detection, tier-2
+// Search terms: teams, message, post-delivery, threat, messages, remediation, messagepostdeliveryevents
 // ----------------------------------------------------------------------------
 MessagePostDeliveryEvents
 | where Timestamp >= ago(14d)

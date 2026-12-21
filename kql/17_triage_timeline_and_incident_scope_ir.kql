@@ -33,6 +33,8 @@
 // What it catches: Unified process, network, file, registry, and logon events for one device in a bounded window.
 // MITRE ATT&CK: N/A (triage)
 // Tuning: Replace PASTE_DEVICE_ID and both incident datetime values (2026-12-01T00:00:00Z to 2026-12-02T00:00:00Z) before running.
+// Tags: triage-timeline, incident-scope, file-events, logon-events, network-events, process-events, registry-events, timeline, hunting-only, tier-3
+// Search terms: timeline, incident, window, unified, registry, logon, paste_device_id, processcreated, networkconnection, fileactivity, registryactivity, logonactivity, devicefileevents
 // ----------------------------------------------------------------------------
 union
 // Every source projects to one timeline schema so the union stays uniform.
@@ -67,6 +69,8 @@ union
 // What it catches: Sign-in, identity logon, and directory activity for one account in a bounded window.
 // MITRE ATT&CK: N/A (triage)
 // Tuning: Replace PASTE_USER_UPN and both incident datetime values (2026-12-01T00:00:00Z to 2026-12-02T00:00:00Z) before running.
+// Tags: triage-timeline, incident-scope, entra-signin, identity-directory, identity-logon, signin, defender-tamper, timeline, hunting-only, tier-3
+// Search terms: identity, timeline, entra, defender, sign-in, logon, paste_user_upn, entrasignin, identitylogon, directoryactivity, aadsignineventsbeta, identitydirectoryevents, identitylogonevents
 // ----------------------------------------------------------------------------
 union
 // Entra sign-ins and Defender for Identity logons share AccountUpn for the union.
@@ -93,6 +97,8 @@ union
 // What it catches: Root process, direct children, and grandchildren on one device using process lineage keys.
 // MITRE ATT&CK: N/A (triage)
 // Tuning: Replace PASTE_DEVICE_ID, PASTE_PROCESS_UNIQUE_ID, and both incident datetime values from the alert or timeline evidence.
+// Tags: triage-timeline, incident-scope, process-events, timeline, hunting-only, tier-3
+// Search terms: tree, expansion, processuniqueid, initiatingprocessuniqueid, root, direct, paste_device_id, paste_process_unique_id, deviceprocessevents
 // ----------------------------------------------------------------------------
 union
 // Root process matches the supplied device and unique process ID.
@@ -159,6 +165,8 @@ union
 // What it catches: Inbound and outbound connection events for a device or remote IP in a bounded window.
 // MITRE ATT&CK: N/A (triage)
 // Tuning: Replace PASTE_DEVICE_ID and PASTE_REMOTE_IP before running.
+// Tags: triage-timeline, incident-scope, network-events, timeline, hunting-only, tier-2
+// Search terms: timeline, remote, inbound, outbound, connection, bounded, paste_device_id, paste_remote_ip, connectionsuccess, connectionfailed, inboundconnectionaccepted, devicenetworkevents
 // ----------------------------------------------------------------------------
 DeviceNetworkEvents
 | where Timestamp between (datetime(2026-12-01T00:00:00Z) .. datetime(2026-12-02T00:00:00Z))
@@ -176,6 +184,8 @@ DeviceNetworkEvents
 // What it catches: File creation, modification, rename, and deletion events for a device or hash.
 // MITRE ATT&CK: N/A (triage)
 // Tuning: Replace PASTE_DEVICE_ID and PASTE_SHA256 before running.
+// Tags: triage-timeline, incident-scope, file-events, mass-delete, timeline, hunting-only, tier-2
+// Search terms: timeline, hash, creation, modification, rename, deletion, paste_device_id, paste_sha256, devicefileevents
 // ----------------------------------------------------------------------------
 DeviceFileEvents
 | where Timestamp between (datetime(2026-12-01T00:00:00Z) .. datetime(2026-12-02T00:00:00Z))
@@ -192,6 +202,8 @@ DeviceFileEvents
 // What it catches: Successful and failed logons for a scoped device, account name, or remote IP.
 // MITRE ATT&CK: N/A (triage)
 // Tuning: Replace PASTE_DEVICE_ID, PASTE_ACCOUNT_NAME, and PASTE_REMOTE_IP before running.
+// Tags: triage-timeline, incident-scope, logon-events, password-spray, timeline, hunting-only, tier-2
+// Search terms: logon, timeline, successful, failed, logons, scoped, paste_device_id, paste_account_name, paste_remote_ip, devicelogonevents
 // ----------------------------------------------------------------------------
 DeviceLogonEvents
 | where Timestamp between (datetime(2026-12-01T00:00:00Z) .. datetime(2026-12-02T00:00:00Z))
@@ -214,6 +226,8 @@ DeviceLogonEvents
 // What it catches: All evidence entities attached to one alert ordered by time.
 // MITRE ATT&CK: N/A (triage)
 // Tuning: Replace PASTE_ALERT_ID from the incident or alert queue.
+// Tags: triage-timeline, incident-scope, alert-evidence, timeline, alert-pivot, hunting-only, tier-2
+// Search terms: evidence, timeline, entities, attached, ordered, paste_alert_id, alertevidence, alertid, emailsubject
 // ----------------------------------------------------------------------------
 AlertEvidence
 | where Timestamp between (datetime(2026-12-01T00:00:00Z) .. datetime(2026-12-02T00:00:00Z))
@@ -230,6 +244,8 @@ AlertEvidence
 // What it catches: Email delivery events, post-delivery actions, and URL clicks for one message or recipient.
 // MITRE ATT&CK: N/A (triage)
 // Tuning: Replace PASTE_NETWORK_MESSAGE_ID and PASTE_RECIPIENT_EMAIL before running.
+// Tags: triage-timeline, incident-scope, email-events, email-post-delivery, url-clicks, email-url, timeline, hunting-only, tier-3
+// Search terms: email, delivery, post-delivery, click, timeline, url, paste_network_message_id, paste_recipient_email, emailevent, threats, postdelivery, urlclick, emailevents, emailpostdeliveryevents
 // ----------------------------------------------------------------------------
 union
 // Email delivery events for the scoped message or recipient.
@@ -257,6 +273,8 @@ union
 // What it catches: Cloud app audit events for one account object ID or source IP in a bounded window.
 // MITRE ATT&CK: N/A (triage)
 // Tuning: Replace PASTE_ACCOUNT_OBJECT_ID and PASTE_IP before running.
+// Tags: triage-timeline, incident-scope, cloud-app-events, timeline, hunting-only, tier-2
+// Search terms: cloud, app, timeline, audit, object, bounded, paste_account_object_id, paste_ip, cloudappevents
 // ----------------------------------------------------------------------------
 CloudAppEvents
 | where Timestamp between (datetime(2026-12-01T00:00:00Z) .. datetime(2026-12-02T00:00:00Z))
@@ -279,6 +297,8 @@ CloudAppEvents
 // What it catches: Device-level hit counts for one file hash, one remote IP, and one account over 30 days.
 // MITRE ATT&CK: N/A (triage)
 // Tuning: Replace PASTE_SHA256, PASTE_IP, and PASTE_ACCOUNT_NAME before running.
+// Tags: triage-timeline, incident-scope, logon-events, network-events, process-events, timeline, attack-chain, hunting-only, tier-3
+// Search terms: hash, pivot, scope, summary, device-level, hit, paste_sha256, filehash, paste_ip, paste_account_name, devicelogonevents, devicenetworkevents
 // ----------------------------------------------------------------------------
 union
 // The three pivot subqueries produce device-level hit counts for each indicator type.
@@ -308,6 +328,8 @@ union
 // What it catches: Endpoint, email, cloud, sign-in, and alert events unified for one device, account, IP, or alert.
 // MITRE ATT&CK: N/A (triage)
 // Tuning: Replace PASTE_DEVICE_ID, PASTE_ACCOUNT_UPN, PASTE_IP, and PASTE_ALERT_ID before running.
+// Tags: triage-timeline, incident-scope, entra-signin, alert-evidence, cloud-app-events, file-events, logon-events, network-events, hunting-only, tier-3
+// Search terms: cross-table, incident, timeline, endpoint, email, cloud, paste_device_id, paste_account_upn, deviceprocessevents, paste_ip, devicenetworkevents, devicefileevents, devicelogonevents, aadsignineventsbeta
 // ----------------------------------------------------------------------------
 union
 // Every source projects into a common timeline schema with SourceTable and EventSummary.
@@ -354,6 +376,8 @@ union
 // What it catches: Hourly event counts by source table and device for a scoped identity or device in the incident window.
 // MITRE ATT&CK: N/A (triage)
 // Tuning: Replace both incident datetime values, PASTE_DEVICE_ID, and PASTE_ACCOUNT_UPN before running.
+// Tags: triage-timeline, incident-scope, alert-evidence, file-events, logon-events, network-events, process-events, timeline, hunting-only, tier-3
+// Search terms: bounded, incident, window, summary, hourly, counts, paste_device_id, paste_account_upn, alertevidence, devicefileevents, devicelogonevents, devicenetworkevents
 // ----------------------------------------------------------------------------
 union withsource = Source
     DeviceProcessEvents,

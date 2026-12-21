@@ -36,6 +36,8 @@
 // What it catches: Office documents and mail clients that launch cmd, PowerShell, or script hosts.
 // MITRE ATT&CK: T1204.002, T1059, T1218
 // Tuning: Baseline macro-enabled documents and add-ins; expect clicks that open links in browsers rather than direct shell children.
+// Tags: endpoint-execution, process, process-events, office, powershell, lolbin, script, bits-job, custom-detection, tier-1
+// Search terms: office, applications, spawning, shell, script, interpreters, winword.exe, excel.exe, powerpnt.exe, outlook.exe, mspub.exe, visio.exe, onenote.exe
 // ----------------------------------------------------------------------------
 DeviceProcessEvents
 | where Timestamp >= ago(7d)
@@ -51,6 +53,8 @@ DeviceProcessEvents
 // What it catches: Browser processes that launch command shells or script interpreters.
 // MITRE ATT&CK: T1059, T1204.001
 // Tuning: Browsers may launch native messaging hosts or update helpers; review child command lines and exclude approved enterprise extensions.
+// Tags: endpoint-execution, process, process-events, browser, powershell, lolbin, script, bits-job, custom-detection, tier-1
+// Search terms: browsers, spawning, shell, script, interpreters, browser, chrome.exe, msedge.exe, firefox.exe, brave.exe, iexplore.exe, opera.exe, vivaldi.exe
 // ----------------------------------------------------------------------------
 DeviceProcessEvents
 | where Timestamp >= ago(7d)
@@ -66,6 +70,8 @@ DeviceProcessEvents
 // What it catches: Mail clients that launch command shells or script interpreters.
 // MITRE ATT&CK: T1566, T1204.002, T1059
 // Tuning: Exclude approved mail-to-shell integrations and signature or archive handlers; review unusual parent versions and command lines.
+// Tags: endpoint-execution, process, process-events, office, powershell, lolbin, script, bits-job, custom-detection, tier-1
+// Search terms: email, clients, spawning, shell, script, interpreters, outlook.exe, thunderbird.exe, hxoutlook.exe, olk.exe, cmd.exe, powershell.exe, pwsh.exe
 // ----------------------------------------------------------------------------
 DeviceProcessEvents
 | where Timestamp >= ago(7d)
@@ -88,6 +94,8 @@ DeviceProcessEvents
 // What it catches: PowerShell processes using web download, HTTP client, or transfer cmdlets.
 // MITRE ATT&CK: T1105, T1059.001, T1027
 // Tuning: Exclude sanctioned admin scripts that call web transfer cmdlets; review newly seen hosts and non-corporate URLs.
+// Tags: endpoint-execution, process, process-events, powershell, download, custom-detection, tier-2
+// Search terms: powershell, download, cradle, web, http, client, powershell.exe, pwsh.exe, downloadstring, downloadfile, invoke-webrequest, invoke-restmethod, webclient
 // ----------------------------------------------------------------------------
 DeviceProcessEvents
 | where Timestamp >= ago(7d)
@@ -103,6 +111,8 @@ DeviceProcessEvents
 // What it catches: PowerShell processes with encoded commands, hidden windows, or bypass flags.
 // MITRE ATT&CK: T1059.001, T1027, T1564.003
 // Tuning: Encoded commands from management tooling are common; baseline approved automation accounts and script launch paths.
+// Tags: endpoint-execution, process, process-events, powershell, encoded, custom-detection, tier-2
+// Search terms: powershell, encoded, hidden, execution, flags, windows, powershell.exe, pwsh.exe, odedcommand, frombase64string, indowstyle, noprofile, executionpolicy
 // ----------------------------------------------------------------------------
 DeviceProcessEvents
 | where Timestamp >= ago(7d)
@@ -118,6 +128,8 @@ DeviceProcessEvents
 // What it catches: certutil or bitsadmin commands that fetch, transfer, or decode content.
 // MITRE ATT&CK: T1105, T1140
 // Tuning: Software packaging and certificate enrollment may call certutil; exclude approved package servers and certificate services.
+// Tags: endpoint-execution, process, process-events, encoded, lolbin, download, bits-job, custom-detection, tier-2
+// Search terms: certutil, bitsadmin, download, decode, fetch, transfer, certutil.exe, bitsadmin.exe, urlcache, decodehex, addfile, http, https
 // ----------------------------------------------------------------------------
 DeviceProcessEvents
 | where Timestamp >= ago(7d)
@@ -133,6 +145,8 @@ DeviceProcessEvents
 // What it catches: Trusted Windows utilities running remote, scriptlet, or user-path payloads.
 // MITRE ATT&CK: T1218.005, T1218.011, T1218.010, T1218.004, T1127.001
 // Tuning: Some installers use rundll32 or msbuild; baseline build agents and exclude signed vendor installers from user-writable paths.
+// Tags: endpoint-execution, process, process-events, html-smuggling, lolbin, custom-detection, tier-2
+// Search terms: mshta, rundll32, regsvr32, installutil, msbuild, proxy, mshta.exe, rundll32.exe, regsvr32.exe, installutil.exe, msbuild.exe, http, https
 // ----------------------------------------------------------------------------
 DeviceProcessEvents
 | where Timestamp >= ago(7d)
@@ -148,6 +162,8 @@ DeviceProcessEvents
 // What it catches: wmic commands that create processes, target remote nodes, or delete objects.
 // MITRE ATT&CK: T1047
 // Tuning: Confirm the wmic binary is present in the estate before alerting.
+// Tags: endpoint-execution, process, process-events, call, lolbin, winrm-wmi, custom-detection, tier-2
+// Search terms: wmi, command-line, creation, wmic, create, target, wmic.exe, call, node, terminate, shadowcopy, deviceprocessevents
 // ----------------------------------------------------------------------------
 DeviceProcessEvents
 | where Timestamp >= ago(7d)
@@ -163,6 +179,8 @@ DeviceProcessEvents
 // What it catches: curl or tar commands that fetch remote content or operate in user-writable paths.
 // MITRE ATT&CK: T1105, T1560
 // Tuning: Build pipelines and package managers use curl and tar; exclude approved build hosts and archive staging directories.
+// Tags: endpoint-execution, process, process-events, archive, custom-detection, tier-2
+// Search terms: curl, tar, transfer, staging, fetch, remote, curl.exe, tar.exe, http, data, upload-file, appdata
 // ----------------------------------------------------------------------------
 DeviceProcessEvents
 | where Timestamp >= ago(7d)
@@ -178,6 +196,8 @@ DeviceProcessEvents
 // What it catches: cmd.exe commands that chain download, proxy execution, or destructive tools.
 // MITRE ATT&CK: T1059.003, T1218, T1105
 // Tuning: Many admin batch files chain these tools; baseline approved management scripts and review UNC paths and encoded PowerShell.
+// Tags: endpoint-execution, process, process-events, call, powershell, lolbin, download, scheduled-task, custom-detection, tier-2
+// Search terms: cmd.exe, living-off-the-land, orchestration, chain, download, proxy, certutil, urlcache, bitsadmin, transfer, powershell, mshta, http
 // ----------------------------------------------------------------------------
 DeviceProcessEvents
 | where Timestamp >= ago(7d)
@@ -193,6 +213,8 @@ DeviceProcessEvents
 // What it catches: Script interpreters running remote content, encoded flags, or user-writable paths.
 // MITRE ATT&CK: T1059.005, T1059.007, T1059.006
 // Tuning: Developer workstations run Python and Node from profile paths; exclude approved development roots and CI accounts.
+// Tags: endpoint-execution, process, process-events, encoded, script, custom-detection, tier-2
+// Search terms: script, scripting, runtimes, context, interpreters, running, wscript.exe, cscript.exe, python.exe, pythonw.exe, node.exe, nodejs.exe, deno.exe
 // ----------------------------------------------------------------------------
 DeviceProcessEvents
 | where Timestamp >= ago(7d)
@@ -208,6 +230,8 @@ DeviceProcessEvents
 // What it catches: Child processes created by WmiPrvSE.exe that launch shells, script hosts, or recon utilities.
 // MITRE ATT&CK: T1047, T1059
 // Tuning: Monitoring and Configuration Manager use WMI child processes; exclude known management hosts and signed admin tools.
+// Tags: endpoint-execution, process, process-events, powershell, lolbin, script, recon, winrm-wmi, custom-detection, tier-2
+// Search terms: wmi, provider, spawning, shells, recon, tools, wmiprvse.exe, cmd.exe, powershell.exe, pwsh.exe, wscript.exe, cscript.exe, mshta.exe
 // ----------------------------------------------------------------------------
 DeviceProcessEvents
 | where Timestamp >= ago(7d)
@@ -223,6 +247,8 @@ DeviceProcessEvents
 // What it catches: DLL host, rundll32, mshta, and regsvr32 launches using CLSIDs or scriptlet URLs.
 // MITRE ATT&CK: T1218.011, T1218.005, T1559
 // Tuning: Some applications host COM through dllhost and rundll32; baseline installed software CLSIDs and vendor signer names.
+// Tags: endpoint-execution, process, process-events, lolbin, com-hijack, ioc, custom-detection, tier-2
+// Search terms: com, execution, indicators, dll, rundll32, mshta, dllhost.exe, rundll32.exe, mshta.exe, regsvr32.exe, clsid, javascript, vbscript
 // ----------------------------------------------------------------------------
 DeviceProcessEvents
 | where Timestamp >= ago(7d)
@@ -245,6 +271,8 @@ DeviceProcessEvents
 // What it catches: Non-Microsoft-versioned binaries running from temp, public, download, or profile paths.
 // MITRE ATT&CK: T1204.002, T1059
 // Tuning: Exclude approved updater directories after a 7-day baseline.
+// Tags: endpoint-execution, process, process-events, download, mass-delete, custom-detection, tier-2
+// Search terms: execution, user-writable, temp, non-microsoft-versioned, binaries, running, appdata, local, processversioninfocompanyname, deviceprocessevents
 // ----------------------------------------------------------------------------
 DeviceProcessEvents
 | where Timestamp >= ago(7d)
@@ -260,6 +288,8 @@ DeviceProcessEvents
 // What it catches: Script hosts and network utilities whose initiating process signature is not valid.
 // MITRE ATT&CK: T1059, T1553
 // Tuning: Empty signature status values are excluded; confirm populated status values in the tenant.
+// Tags: endpoint-execution, process, process-events, powershell, lolbin, script, bits-job, certificate, custom-detection, tier-2
+// Search terms: shell, tool, launched, unsigned, parent, script, valid, cmd.exe, powershell.exe, pwsh.exe, wscript.exe, cscript.exe, mshta.exe
 // ----------------------------------------------------------------------------
 DeviceProcessEvents
 | where Timestamp >= ago(7d)
@@ -275,6 +305,8 @@ DeviceProcessEvents
 // What it catches: C# and Visual Basic compiler, build, and assembly registration processes.
 // MITRE ATT&CK: T1027.004, T1127.001
 // Tuning: Baseline developer hosts and build agents before enabling a detection.
+// Tags: endpoint-execution, process, process-events, lolbin, custom-detection, tier-2
+// Search terms: net, compiler, build, tool, execution, visual, csc.exe, vbc.exe, jsc.exe, ilasm.exe, cvtres.exe, msbuild.exe, cl.exe
 // ----------------------------------------------------------------------------
 DeviceProcessEvents
 | where Timestamp >= ago(7d)
@@ -289,6 +321,8 @@ DeviceProcessEvents
 // What it catches: Shell, script host, and document reader pairs that commonly appear in execution chains.
 // MITRE ATT&CK: T1059, T1218, T1059.003
 // Tuning: Legitimate logon scripts and installers spawn nested shells; exclude approved automation and review unexpected interactive parents.
+// Tags: endpoint-execution, process, process-events, office, powershell, lolbin, script, bits-job, custom-detection, tier-2
+// Search terms: parent-child, shell, chains, script, document, reader, cmd.exe, powershell.exe, pwsh.exe, wscript.exe, cscript.exe, mshta.exe, rundll32.exe
 // ----------------------------------------------------------------------------
 DeviceProcessEvents
 | where Timestamp >= ago(7d)
@@ -310,6 +344,8 @@ DeviceProcessEvents
 // What it catches: Shells, script hosts, and recon tools launched under SYSTEM or machine accounts.
 // MITRE ATT&CK: T1059, T1047
 // Tuning: Review machine account activity against expected service and patch behavior.
+// Tags: endpoint-execution, process, process-events, powershell, lolbin, script, recon, bits-job, custom-detection, tier-1
+// Search terms: child, spawned, service, shells, script, recon, system, local, cmd.exe, powershell.exe, pwsh.exe, wscript.exe, cscript.exe
 // ----------------------------------------------------------------------------
 DeviceProcessEvents
 | where Timestamp >= ago(7d)
@@ -325,6 +361,8 @@ DeviceProcessEvents
 // What it catches: PDF and document readers that launch shells, script hosts, or network tools.
 // MITRE ATT&CK: T1204.002, T1059, T1218
 // Tuning: PDF readers may invoke browsers or helpers; review shell children with command lines and baseline approved plug-ins.
+// Tags: endpoint-execution, process, process-events, powershell, lolbin, script, bits-job, archive, custom-detection, tier-1
+// Search terms: shell, script, execution, document, readers, pdf, acrord32.exe, acrobat.exe, foxitreader.exe, foxitpdfreader.exe, sumatrapdf.exe, nitropdf.exe, nitropro.exe
 // ----------------------------------------------------------------------------
 DeviceProcessEvents
 | where Timestamp >= ago(7d)
@@ -340,6 +378,8 @@ DeviceProcessEvents
 // What it catches: Host, account, network, and domain reconnaissance utilities executed on endpoints.
 // MITRE ATT&CK: T1033, T1087, T1016, T1018, T1049, T1082, T1057, T1069
 // Tuning: Restrict to non-admin interactive sessions or known assessment windows.
+// Tags: endpoint-execution, process, process-events, dpapi-vault, lolbin, recon, custom-detection, tier-1
+// Search terms: reconnaissance, execution, domain, utilities, executed, endpoints, whoami.exe, net.exe, net1.exe, nltest.exe, ipconfig.exe, systeminfo.exe, quser.exe
 // ----------------------------------------------------------------------------
 DeviceProcessEvents
 | where Timestamp >= ago(7d)
@@ -354,6 +394,8 @@ DeviceProcessEvents
 // What it catches: DeviceEvents PowerShellCommand records containing download, obfuscation, or credential terms.
 // MITRE ATT&CK: T1059.001, T1027, T1105
 // Tuning: DeviceEvents ActionType values vary by tenant and license; run the 30-day DeviceEvents ActionType probe and confirm PowerShellCommand is populated before promoting.
+// Tags: endpoint-execution, process, device-events, lsass, mimikatz, powershell, encoded, download, hunting-only, tier-2
+// Search terms: amsi, powershell, content, deviceevents, powershellcommand, records, downloadstring, downloadfile, invoke-webrequest, frombase64string, net.webclient, lsass, mimikatz
 // ----------------------------------------------------------------------------
 DeviceEvents
 | where Timestamp >= ago(7d)
@@ -376,6 +418,8 @@ DeviceEvents
 // What it catches: Suspicious script or LOLBin starts joined to their parent and grandparent process.
 // MITRE ATT&CK: T1059, T1218
 // Tuning: Parent and grandparent joins can miss when process records age out; set the window to cover the earliest process in the incident.
+// Tags: endpoint-execution, process, process-events, powershell, encoded, lolbin, script, bits-job, hunting-only, tier-3
+// Search terms: lineage, processuniqueid, initiatingprocessuniqueid, script, lolbin, starts, powershell.exe, pwsh.exe, wscript.exe, cscript.exe, mshta.exe, rundll32.exe, regsvr32.exe
 // ----------------------------------------------------------------------------
 DeviceProcessEvents
 | where Timestamp >= ago(7d)
@@ -398,6 +442,8 @@ DeviceProcessEvents
 // What it catches: Low-prevalence process names and paths across the fleet in the window.
 // MITRE ATT&CK: T1059, T1204
 // Tuning: Raise or lower HostCount to match fleet size.
+// Tags: endpoint-execution, process, process-events, prevalence, hunting-only, tier-3
+// Search terms: observed, fewer, low-prevalence, fleet, window, deviceprocessevents
 // ----------------------------------------------------------------------------
 DeviceProcessEvents
 | where Timestamp >= ago(7d)
@@ -420,6 +466,8 @@ DeviceProcessEvents
 // What it catches: Network connections initiated by shell, script, or transfer processes with suspicious arguments.
 // MITRE ATT&CK: T1071, T1059, T1105
 // Tuning: System and updater processes generate outbound connections; review remote ports and exclude approved service binaries.
+// Tags: endpoint-execution, process, network-events, process-events, powershell, lolbin, script, bits-job, hunting-only, tier-3
+// Search terms: connection, pivot, connections, initiated, shell, script, powershell.exe, pwsh.exe, wscript.exe, cscript.exe, mshta.exe, rundll32.exe, regsvr32.exe
 // ----------------------------------------------------------------------------
 DeviceProcessEvents
 | where Timestamp >= ago(7d)
@@ -443,6 +491,8 @@ DeviceProcessEvents
 // What it catches: File creations, modifications, or renames performed by shell, script, or LOLBin processes.
 // MITRE ATT&CK: T1105, T1218, T1059
 // Tuning: Installers and browsers create files constantly; narrow to startup, temp, and download paths during triage.
+// Tags: endpoint-execution, process, file-events, process-events, powershell, lolbin, script, bits-job, hunting-only, tier-3
+// Search terms: pivot, creations, modifications, renames, performed, shell, powershell.exe, pwsh.exe, wscript.exe, cscript.exe, mshta.exe, rundll32.exe, regsvr32.exe, devicefileevents
 // ----------------------------------------------------------------------------
 DeviceProcessEvents
 | where Timestamp >= ago(7d)
@@ -473,6 +523,8 @@ DeviceProcessEvents
 // What it catches: Entry application spawning a shell that drops files and connects to a remote endpoint.
 // MITRE ATT&CK: T1204.002, T1059, T1105, T1071.001
 // Tuning: Left joins can return empty drop or egress columns; lower the lookback only after confirming coverage for the full chain.
+// Tags: endpoint-execution, process, file-events, network-events, process-events, html-smuggling, office, browser, hunting-only, tier-4
+// Search terms: document, browser, launch, shell, drop, egress, winword.exe, excel.exe, powerpnt.exe, outlook.exe, mspub.exe, visio.exe, onenote.exe, devicefileevents
 // ----------------------------------------------------------------------------
 DeviceProcessEvents
 | where Timestamp >= ago(7d)

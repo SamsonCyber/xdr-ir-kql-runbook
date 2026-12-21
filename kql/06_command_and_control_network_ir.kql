@@ -34,6 +34,8 @@
 // What it catches: Remote IPs contacted by two or fewer devices in the rolling window.
 // MITRE ATT&CK: T1071, T1105
 // Tuning: Shared infrastructure such as update services and CDNs will appear on first run.
+// Tags: command-control, network-egress, network-events, c2, prevalence, hunting-only, tier-2
+// Search terms: outbound, connections, remote, ips, contacted, fewer, connectionsuccess, devicenetworkevents
 // ----------------------------------------------------------------------------
 DeviceNetworkEvents
 | where Timestamp >= ago(7d) and ActionType == "ConnectionSuccess" and isnotempty(RemoteIP)
@@ -48,6 +50,8 @@ DeviceNetworkEvents
 // What it catches: RemoteUrl values observed in the last day that were absent from the prior 29 days.
 // MITRE ATT&CK: T1071.001
 // Tuning: Compare against at least 14 days of baseline and exclude known tenant domains.
+// Tags: command-control, network-egress, network-events, c2, prevalence, hunting-only, tier-3
+// Search terms: first-seen, remote, domains, day, observed, absent, devicenetworkevents
 // ----------------------------------------------------------------------------
 DeviceNetworkEvents
 | where Timestamp >= ago(1d) and isnotempty(RemoteUrl)
@@ -69,6 +73,8 @@ DeviceNetworkEvents
 // What it catches: A process reaching a remote IP that appears on two or fewer devices.
 // MITRE ATT&CK: T1071
 // Tuning: Rare signed vendor agents can match. Confirm the binary signer and path.
+// Tags: command-control, network-egress, network-events, prevalence, hunting-only, tier-2
+// Search terms: low-prevalence, reaching, remote, appears, fewer, connectionsuccess, devicecount, devicenetworkevents
 // ----------------------------------------------------------------------------
 DeviceNetworkEvents
 | where Timestamp >= ago(7d) and ActionType == "ConnectionSuccess" and isnotempty(RemoteIP)
@@ -90,6 +96,8 @@ DeviceNetworkEvents
 // What it catches: Processes holding repeated 443 or 8443 connections to one IP across many active hours.
 // MITRE ATT&CK: T1071.001, T1571
 // Tuning: DeviceNetworkEvents has no connection duration or byte counts. Connection time span and active hours are the closest verified signal.
+// Tags: command-control, network-egress, network-events, hunting-only, tier-3
+// Search terms: long-span, tls-like, connections, holding, repeated, many, connectionsuccess, hour, devicenetworkevents
 // ----------------------------------------------------------------------------
 DeviceNetworkEvents
 // Focus on successful TLS-like connections to 443 and 8443 with a known remote IP.
@@ -108,6 +116,8 @@ DeviceNetworkEvents
 // What it catches: Frequent steady connections to one destination spread across many 5 minute bins.
 // MITRE ATT&CK: T1071.001, T1571
 // Tuning: Pair with Query 6.6 interval statistics and verify the destination reputation.
+// Tags: command-control, network-egress, network-events, beaconing, hunting-only, tier-3
+// Search terms: beaconing, candidates, time-bin, frequent, steady, connections, connectionsuccess, devicenetworkevents
 // ----------------------------------------------------------------------------
 DeviceNetworkEvents
 | where Timestamp >= ago(7d) and ActionType == "ConnectionSuccess" and isnotempty(RemoteIP)
@@ -127,6 +137,8 @@ DeviceNetworkEvents
 // What it catches: Repeated connections with a stable average interval and low interval variation.
 // MITRE ATT&CK: T1071.001, T1571
 // Tuning: High-frequency application telemetry can be periodic. Tune the minimum count and deviation ratio.
+// Tags: command-control, network-egress, network-events, beaconing, hunting-only, tier-4
+// Search terms: regular, interval, connection, analysis, repeated, connections, connectionsuccess, second, devicenetworkevents
 // ----------------------------------------------------------------------------
 DeviceNetworkEvents
 | where Timestamp >= ago(7d) and ActionType == "ConnectionSuccess" and isnotempty(RemoteIP)
@@ -157,6 +169,8 @@ DeviceNetworkEvents
 // What it catches: Outbound TCP connections to ports outside a small web and management allowlist.
 // MITRE ATT&CK: T1571
 // Tuning: Add approved application ports used in the tenant.
+// Tags: command-control, network-egress, network-events, custom-detection, tier-1
+// Search terms: outbound, connections, remote, ports, tcp, outside, connectionsuccess, devicenetworkevents
 // ----------------------------------------------------------------------------
 DeviceNetworkEvents
 | where Timestamp >= ago(7d) and ActionType == "ConnectionSuccess" and Protocol =~ "Tcp" and not(RemotePort in (22, 53, 80, 123, 443, 445, 3389, 5985, 5986))
@@ -170,6 +184,8 @@ DeviceNetworkEvents
 // What it catches: Command shells, script hosts, and virtualisation binaries making outbound connections.
 // MITRE ATT&CK: T1071, T1059
 // Tuning: Some software deployment and monitoring tools use these binaries for legitimate egress.
+// Tags: command-control, network-egress, network-events, powershell, lolbin, script, bits-job, c2, custom-detection, tier-2
+// Search terms: egress, script, interpreters, administrative, tools, shells, connectionsuccess, powershell.exe, pwsh.exe, cmd.exe, wscript.exe, cscript.exe, mshta.exe
 // ----------------------------------------------------------------------------
 DeviceNetworkEvents
 | where Timestamp >= ago(7d) and ActionType == "ConnectionSuccess"
@@ -184,6 +200,8 @@ DeviceNetworkEvents
 // What it catches: Outbound connections to ports commonly used by SOCKS proxies, web proxies, or TOR relays.
 // MITRE ATT&CK: T1090, T1571
 // Tuning: DeviceNetworkEvents has no proxy or VPN attribution. Port matches are heuristics and need destination review.
+// Tags: command-control, network-egress, network-events, tor-proxy, custom-detection, tier-2
+// Search terms: connections, proxy, tor, ports, outbound, commonly, connectionsuccess, devicenetworkevents
 // ----------------------------------------------------------------------------
 DeviceNetworkEvents
 | where Timestamp >= ago(7d) and ActionType == "ConnectionSuccess" and RemotePort in (1080, 3128, 8118, 8888, 9001, 9030, 9050, 9051)
@@ -197,6 +215,8 @@ DeviceNetworkEvents
 // What it catches: Outbound connections to known dynamic DNS provider domains.
 // MITRE ATT&CK: T1071.001, T1568.002
 // Tuning: Confirm whether the tenant uses any dynamic DNS service for approved remote access.
+// Tags: command-control, network-egress, network-events, dns-tunnel, custom-detection, tier-2
+// Search terms: dns, domain, connections, outbound, provider, domains, duckdns.org, no-ip.com, no-ip.org, ddns.net, dynu.com, dyndns.org, hopto.org
 // ----------------------------------------------------------------------------
 DeviceNetworkEvents
 | where Timestamp >= ago(7d) and isnotempty(RemoteUrl)
@@ -211,6 +231,8 @@ DeviceNetworkEvents
 // What it catches: Connections to paste sites, file sharing services, and HTTP tunnel providers.
 // MITRE ATT&CK: T1102, T1071.001
 // Tuning: Block or exclude approved research and file sharing services after review.
+// Tags: command-control, network-egress, network-events, tunnel, custom-detection, tier-2
+// Search terms: paste, site, tunnel, service, domain, connections, pastebin.com, rentry.co, paste.ee, hastebin.com, ghostbin, transfer.sh, ngrok.io
 // ----------------------------------------------------------------------------
 DeviceNetworkEvents
 | where Timestamp >= ago(7d) and isnotempty(RemoteUrl)
@@ -225,6 +247,8 @@ DeviceNetworkEvents
 // What it catches: PowerShell, certutil, bitsadmin, curl, and script hosts used with URLs or download flags.
 // MITRE ATT&CK: T1059.001, T1105, T1197
 // Tuning: Software installers and configuration management can produce legitimate matches.
+// Tags: command-control, network-egress, process-events, powershell, lolbin, script, download, bits-job, custom-detection, tier-2
+// Search terms: download, callback, powershell, certutil, bitsadmin, curl, powershell.exe, pwsh.exe, certutil.exe, bitsadmin.exe, curl.exe, wget.exe, mshta.exe
 // ----------------------------------------------------------------------------
 DeviceProcessEvents
 | where Timestamp >= ago(7d)
@@ -240,6 +264,8 @@ DeviceProcessEvents
 // What it catches: Connections to long single-label host names or host names with many labels, a DGA-like heuristic.
 // MITRE ATT&CK: T1568.002, T1071.001
 // Tuning: Endpoint tables do not expose raw DNS query logs. RemoteUrl on connection events is the closest verified XDR signal. Tune length and label thresholds.
+// Tags: command-control, network-egress, network-events, dns-tunnel, custom-detection, tier-2
+// Search terms: high-entropy, multi-label, remote, connections, long, single-label, connectionsuccess, devicenetworkevents
 // ----------------------------------------------------------------------------
 DeviceNetworkEvents
 | where Timestamp >= ago(7d) and ActionType == "ConnectionSuccess" and isnotempty(RemoteUrl)
@@ -255,6 +281,8 @@ DeviceNetworkEvents
 // What it catches: Script interpreters, browser script hosts, and Office applications connecting to remote IPs.
 // MITRE ATT&CK: T1071, T1059
 // Tuning: Exclude known update, telemetry, and collaboration endpoints after review.
+// Tags: command-control, network-egress, network-events, office, browser, powershell, lolbin, script, custom-detection, tier-2
+// Search terms: process-specific, egress, interpreters, office, script, browser, connectionsuccess, powershell.exe, pwsh.exe, wscript.exe, cscript.exe, mshta.exe, rundll32.exe
 // ----------------------------------------------------------------------------
 DeviceNetworkEvents
 | where Timestamp >= ago(7d) and ActionType == "ConnectionSuccess" and isnotempty(RemoteIP)
@@ -277,6 +305,8 @@ DeviceNetworkEvents
 // What it catches: Repeated failures to a destination followed by a successful connection from the same process.
 // MITRE ATT&CK: T1071
 // Tuning: Proxies and firewall changes can cause temporary failures. Adjust the follow-up window.
+// Tags: command-control, network-egress, network-events, attack-chain, hunting-only, tier-3
+// Search terms: failed, successful, outbound, connection, pattern, repeated, connectionsuccess, connectionfailed, devicenetworkevents
 // ----------------------------------------------------------------------------
 // Summarize failed attempts inline and then capture successful connections to correlate.
 DeviceNetworkEvents
@@ -300,6 +330,8 @@ DeviceNetworkEvents
 // What it catches: A device and process opening many connections across many destinations in one hour.
 // MITRE ATT&CK: T1041, T1071
 // Tuning: DeviceNetworkEvents has no byte counts. Connection and target counts are the closest verified signal.
+// Tags: command-control, network-egress, network-events, port-scan, hunting-only, tier-3
+// Search terms: high-volume, outbound, fan-out, opening, many, connections, connectionsuccess, devicenetworkevents
 // ----------------------------------------------------------------------------
 DeviceNetworkEvents
 | where Timestamp >= ago(7d) and ActionType == "ConnectionSuccess" and isnotempty(RemoteIP)
@@ -316,6 +348,8 @@ DeviceNetworkEvents
 // What it catches: Regular interval connections to rare destinations from processes with suspicious egress.
 // MITRE ATT&CK: T1071, T1571
 // Tuning: Treat as a ranked lead list. Confirm destination reputation and process signer before action.
+// Tags: command-control, network-egress, network-events, powershell, lolbin, script, bits-job, beaconing, hunting-only, tier-4
+// Search terms: candidate, summary, regular, interval, connections, egress, connectionsuccess, second, powershell.exe, pwsh.exe, cmd.exe, wscript.exe, cscript.exe, devicecount
 // ----------------------------------------------------------------------------
 // Stage 1: detect regular intervals per device, process, destination IP, and port inline.
 DeviceNetworkEvents
@@ -351,6 +385,8 @@ DeviceNetworkEvents
 // What it catches: A device opening many outbound connections within 30 minutes of an RDP logon.
 // MITRE ATT&CK: T1021.001, T1071
 // Tuning: RDP session setup itself generates network traffic. Require the burst threshold and count in-context.
+// Tags: command-control, network-egress, logon-events, network-events, rdp, hunting-only, tier-3
+// Search terms: outbound, burst, rdp, logon, opening, many, connectionsuccess, logonsuccess, remoteinteractive, devicelogonevents, devicenetworkevents
 // ----------------------------------------------------------------------------
 // Capture successful outbound connections and inline the RDP logon anchor.
 DeviceNetworkEvents
@@ -374,6 +410,8 @@ DeviceNetworkEvents
 // What it catches: DeviceEvents PowerShellCommand records containing URLs or download cmdlets.
 // MITRE ATT&CK: T1059.001, T1105
 // Tuning: DeviceEvents ActionType coverage varies by tenant and license. Run the 30-day DeviceEvents ActionType probe before relying on PowerShellCommand. Kept Hunting-Only until verified.
+// Tags: command-control, network-egress, device-events, powershell, download, hunting-only, tier-2
+// Search terms: powershell, download, deviceevents, powershellcommand, records, containing, http, https, downloadstring, downloadfile, invoke-webrequest, net.webclient
 // ----------------------------------------------------------------------------
 DeviceEvents
 | where Timestamp >= ago(7d) and ActionType == "PowerShellCommand"
@@ -388,6 +426,8 @@ DeviceEvents
 // What it catches: Internet-facing devices making unusual outbound connections to rare ports or destinations.
 // MITRE ATT&CK: T1071
 // Tuning: Confirm exposure state in DeviceInfo and exclude server roles that legitimately egress on these ports.
+// Tags: command-control, network-egress, device-inventory, network-events, exposure, c2, prevalence, hunting-only, tier-3
+// Search terms: egress, internet-facing, making, outbound, connections, ports, connectionsuccess, deviceinfo, devicenetworkevents, exposurelevel
 // ----------------------------------------------------------------------------
 // Stage 1: summarize unusual outbound ports inline, then join to the current DeviceInfo snapshot.
 // Stage 2: take the DeviceInfo snapshot and join it to the inline egress summary.

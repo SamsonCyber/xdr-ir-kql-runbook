@@ -33,6 +33,8 @@
 // What it catches: Active devices with recent TVM information-gathering rows, their OS platform, and the number of present AdditionalFields keys.
 // MITRE ATT&CK: N/A (triage)
 // Tuning: Seven days covers one weekly gathering cycle; raise the window for devices with a slower check-in cadence.
+// Tags: tvm-info, telemetry-gap, hunting-only, tier-2
+// Search terms: devicetvminfogathering, coverage, inventory, active, tvm, information-gathering
 // ----------------------------------------------------------------------------
 DeviceTvmInfoGathering
 | where Timestamp >= ago(7d)
@@ -49,6 +51,8 @@ DeviceTvmInfoGathering
 // What it catches: Devices and events per AdditionalFields key, joined to the KB for description, categories, and data structure.
 // MITRE ATT&CK: N/A (triage)
 // Tuning: Field prevalence follows the keys returned in AdditionalFields. Re-run after KB updates to pick up new fields.
+// Tags: tvm-info, telemetry-gap, tvm-info-kb, prevalence, hunting-only, tier-3
+// Search terms: additionalfields, field, prevalence, description, categories, key, devicecount, devicetvminfogathering, devicetvminfogatheringkb
 // ----------------------------------------------------------------------------
 DeviceTvmInfoGathering
 | where Timestamp >= ago(7d)
@@ -78,6 +82,8 @@ DeviceTvmInfoGathering
 // What it catches: Devices whose recent TVM information-gathering rows carry two keys or fewer, grouped by OS platform and device name.
 // MITRE ATT&CK: N/A (triage)
 // Tuning: Sparse means two keys or fewer in the last 24 hours. Adjust the threshold after reviewing the normal key count from 24.1.
+// Tags: tvm-info, telemetry-gap, hunting-only, tier-2
+// Search terms: empty, sparse, additionalfields, rows, whose, tvm, devicetvminfogathering
 // ----------------------------------------------------------------------------
 DeviceTvmInfoGathering
 | where Timestamp >= ago(1d)
@@ -95,6 +101,8 @@ DeviceTvmInfoGathering
 // What it catches: AdditionalFields keys present on recent devices whose KB description or categories reference security, secure boot, TPM, encryption, credential, firewall, or antivirus terms.
 // MITRE ATT&CK: N/A (triage)
 // Tuning: Description and category text filters are starting keywords; review the category set returned by 24.2 for your tenant before narrowing.
+// Tags: tvm-info, telemetry-gap, tvm-info-kb, defender-tamper, firewall, hunting-only, tier-2
+// Search terms: security-relevant, field, description, categories, additionalfields, keys, security, secure, boot, encryption, credential, firewall, antivirus, devicecount
 // ----------------------------------------------------------------------------
 DeviceTvmInfoGathering
 | where Timestamp >= ago(7d)

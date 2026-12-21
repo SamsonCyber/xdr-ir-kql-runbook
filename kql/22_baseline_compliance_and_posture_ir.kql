@@ -34,6 +34,8 @@
 // What it catches: Applicable baseline controls assessed non-compliant on each active device, labelled with control name, category, and benchmark.
 // MITRE ATT&CK: N/A (triage)
 // Tuning: Review IsExempt rows first. The 1-day DeviceInfo anchor depends on daily heartbeat; extend the anchor when devices check in less often.
+// Tags: baseline-compliance, posture, baseline-assessment, baseline-kb, device-inventory, baseline, hunting-only, tier-2
+// Search terms: non-compliant, applicable, controls, control, baseline, assessed, devicebaselinecomplianceassessment, devicebaselinecomplianceassessmentkb, deviceinfo
 // ----------------------------------------------------------------------------
 DeviceInfo
 | where Timestamp >= ago(1d)
@@ -61,6 +63,8 @@ DeviceInfo
 // What it catches: Devices with five or more distinct applicable controls assessed non-compliant.
 // MITRE ATT&CK: N/A (triage)
 // Tuning: Start at five failed controls and raise the threshold for large benchmark profiles. Confirm a recent DeviceInfo heartbeat before treating a missing device as compliant.
+// Tags: baseline-compliance, posture, baseline-assessment, device-inventory, baseline, hunting-only, tier-2
+// Search terms: failed, baseline, controls, five, distinct, applicable, devicebaselinecomplianceassessment, deviceinfo
 // ----------------------------------------------------------------------------
 DeviceInfo
 | where Timestamp >= ago(1d)
@@ -84,6 +88,8 @@ DeviceInfo
 // What it catches: Baseline controls ranked by the number of devices failing them, with category, benchmark, and remediation options from the KB.
 // MITRE ATT&CK: N/A (triage)
 // Tuning: Use DevicesFailed to rank controls for a remediation sprint. FailureRows counts one row per device and control.
+// Tags: baseline-compliance, posture, baseline-assessment, baseline-kb, device-inventory, baseline, hunting-only, tier-2
+// Search terms: configuration-level, failure, counts, remediation, context, baseline, devicebaselinecomplianceassessment, devicebaselinecomplianceassessmentkb, deviceinfo, devicesfailed
 // ----------------------------------------------------------------------------
 DeviceInfo
 | where Timestamp >= ago(1d)
@@ -111,6 +117,8 @@ DeviceInfo
 // What it catches: Applicable controls assessed, compliant, non-compliant, and exempt per OS platform and version.
 // MITRE ATT&CK: N/A (triage)
 // Tuning: OSVersion splits within OSPlatform can grow noisy after feature updates; group at platform level for leadership reporting.
+// Tags: baseline-compliance, posture, baseline-assessment, device-inventory, baseline, hunting-only, tier-2
+// Search terms: baseline, compliance, breakdown, platform, version, applicable, devicebaselinecomplianceassessment, deviceinfo, devicesassessed
 // ----------------------------------------------------------------------------
 DeviceInfo
 | where Timestamp >= ago(1d)
@@ -140,6 +148,8 @@ DeviceInfo
 // What it catches: Failed applicable controls joined to the KB for rationale, CCE reference, benchmark version, and remediation options, with sample affected devices.
 // MITRE ATT&CK: N/A (triage)
 // Tuning: Remediation text is tenant benchmark text. Confirm the recommended value applies to the installed OS build before any change.
+// Tags: baseline-compliance, posture, baseline-assessment, baseline-kb, device-inventory, baseline, hunting-only, tier-3
+// Search terms: remediation, queue, failed, controls, full, context, devicebaselinecomplianceassessment, devicebaselinecomplianceassessmentkb, deviceinfo, devicesfailed
 // ----------------------------------------------------------------------------
 DeviceInfo
 | where Timestamp >= ago(1d)
@@ -167,6 +177,8 @@ DeviceInfo
 // What it catches: Applicable controls assessed non-compliant whose ConfigurationId has no matching row in the baseline KB, leaving no remediation context.
 // MITRE ATT&CK: N/A (triage)
 // Tuning: Controls without KB rows cannot be triaged for remediation; confirm ConfigurationId casing and KB feed freshness with the platform team.
+// Tags: baseline-compliance, posture, baseline-assessment, baseline-kb, device-inventory, browser, baseline, hunting-only, tier-3
+// Search terms: failing, controls, missing, assessment, knowledge, base, devicebaselinecomplianceassessment, devicebaselinecomplianceassessmentkb, deviceinfo, devicesfailed
 // ----------------------------------------------------------------------------
 DeviceInfo
 | where Timestamp >= ago(1d)
@@ -201,6 +213,8 @@ DeviceInfo
 // What it catches: Applicable assessments rolled up by benchmark profile with profile name, benchmark, level, status, and last update metadata.
 // MITRE ATT&CK: N/A (triage)
 // Tuning: A LastUpdatedOn older than 90 days flags a stale profile. Status false means the profile is inactive while old assessments can remain.
+// Tags: baseline-compliance, posture, baseline-assessment, baseline-profile, device-inventory, baseline, hunting-only, tier-3
+// Search terms: compliance, benchmark, profile, metadata, applicable, assessments, devicebaselinecomplianceassessment, devicebaselinecomplianceprofiles, deviceinfo, devicesassessed
 // ----------------------------------------------------------------------------
 DeviceInfo
 | where Timestamp >= ago(1d)
@@ -227,6 +241,8 @@ DeviceInfo
 // What it catches: Assessment rows marked exempt or not applicable, with device context and control labels for exemption review.
 // MITRE ATT&CK: N/A (triage)
 // Tuning: Exemptions are often permanent; review the justification with the control owner. IsApplicable false rows are informational only.
+// Tags: baseline-compliance, posture, baseline-assessment, baseline-kb, device-inventory, baseline, hunting-only, tier-2
+// Search terms: exempt, inapplicable, baseline, controls, assessment, rows, devicebaselinecomplianceassessment, devicebaselinecomplianceassessmentkb, deviceinfo
 // ----------------------------------------------------------------------------
 DeviceInfo
 | where Timestamp >= ago(1d)

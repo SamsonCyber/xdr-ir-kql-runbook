@@ -32,6 +32,8 @@
 // What it catches: Unix shells or interpreters executed from temporary, shared, or user-writable paths.
 // MITRE ATT&CK: T1059.004, T1059.006, T1204.002
 // Tuning: Exclude approved CI runners, container entrypoints, and developer runtimes launched from shared or temp paths; baseline package manager and build directories.
+// Tags: cross-platform, linux-macos, process-events, script, download, custom-detection, tier-1
+// Search terms: unix, shells, interpreters, launched, temporary, shared, bash, dash, fish, python, python3, perl, ruby
 // ----------------------------------------------------------------------------
 DeviceProcessEvents
 | where Timestamp >= ago(7d)
@@ -46,6 +48,8 @@ DeviceProcessEvents
 // What it catches: Download, upload, or socket-transfer command lines using common Unix transfer tools.
 // MITRE ATT&CK: T1105, T1071.001
 // Tuning: Exclude approved package managers, backup jobs, and monitoring scripts that use curl, wget, or socat; baseline known internal and vendor URLs.
+// Tags: cross-platform, linux-macos, process-events, download, tunnel, custom-detection, tier-2
+// Search terms: curl, wget, socat, download, transfer, upload, ncat, netcat, sftp, rsync, tftp, http, https
 // ----------------------------------------------------------------------------
 DeviceProcessEvents
 | where Timestamp >= ago(7d)
@@ -60,6 +64,8 @@ DeviceProcessEvents
 // What it catches: Shell command lines that decode base64, pipe content to a shell, change permissions, or detach a process.
 // MITRE ATT&CK: T1140, T1222, T1059.004
 // Tuning: Exclude approved installers and administrative scripts that decode payloads or set permissions; verify the parent process and staged file path.
+// Tags: cross-platform, linux-macos, process-events, encoded, custom-detection, tier-2
+// Search terms: base64, decode, pipe-to-shell, permission, detachment, shell, chmod, chown, nohup, setsid, disown, bash
 // ----------------------------------------------------------------------------
 DeviceProcessEvents
 | where Timestamp >= ago(7d)
@@ -73,6 +79,8 @@ DeviceProcessEvents
 // What it catches: Command lines containing Unix reverse-shell primitives such as /dev/tcp, nc -e, socat EXEC, or interactive shells.
 // MITRE ATT&CK: T1059.004, T1071.001
 // Tuning: Exclude approved remote administration and lab tooling that uses interactive shells or socat; inspect the destination and parent process before escalation.
+// Tags: cross-platform, linux-macos, process-events, tunnel, ioc, custom-detection, tier-2
+// Search terms: reverse-shell, interactive, shell, indicators, containing, unix, mkfifo, ncat, socat, exec, bash, deviceprocessevents
 // ----------------------------------------------------------------------------
 DeviceProcessEvents
 | where Timestamp >= ago(7d)
@@ -86,6 +94,8 @@ DeviceProcessEvents
 // What it catches: Crontab, systemctl, and launchctl command lines that create, load, enable, or edit persistence.
 // MITRE ATT&CK: T1053.003, T1543.001, T1543.002
 // Tuning: Exclude approved configuration management and administration automation that uses crontab, systemctl, or launchctl; baseline expected service and agent paths.
+// Tags: cross-platform, linux-macos, process-events, cron, systemd, launchd, custom-detection, tier-2
+// Search terms: cron, systemd, launchctl, persistence, crontab, systemctl, enable, daemon-reload, link, load, bootstrap, submit
 // ----------------------------------------------------------------------------
 DeviceProcessEvents
 | where Timestamp >= ago(30d)
@@ -107,6 +117,8 @@ DeviceProcessEvents
 // What it catches: New script, executable, or library files created in Unix temporary or shared directories.
 // MITRE ATT&CK: T1105, T1204.002
 // Tuning: Exclude approved container image extraction, package caches, and developer build output in shared or temp paths; baseline expected drop locations.
+// Tags: cross-platform, linux-macos, file-events, script, custom-detection, tier-1
+// Search terms: script, executable, drops, unix, temporary, shared, filecreated, bash, dylib, scpt, private, folders, devicefileevents
 // ----------------------------------------------------------------------------
 DeviceFileEvents
 | where Timestamp >= ago(7d)
@@ -122,6 +134,8 @@ DeviceFileEvents
 // What it catches: Creation, modification, or rename of authorized_keys or other files under .ssh directories.
 // MITRE ATT&CK: T1098.004
 // Tuning: Exclude approved configuration management and key rotation jobs; verify the account, source process, and key content.
+// Tags: cross-platform, linux-macos, file-events, ssh, masquerading, custom-detection, tier-2
+// Search terms: ssh, authorized_keys, writes, creation, modification, rename, filecreated, filemodified, filerenamed, devicefileevents
 // ----------------------------------------------------------------------------
 DeviceFileEvents
 | where Timestamp >= ago(30d)
@@ -136,6 +150,8 @@ DeviceFileEvents
 // What it catches: File writes to cron spool paths, launch agent or daemon directories, and systemd unit directories.
 // MITRE ATT&CK: T1053.003, T1543.001, T1543.002
 // Tuning: Exclude approved package and configuration management writes; verify the plist or cron content and creating process.
+// Tags: cross-platform, linux-macos, file-events, cron, systemd, launchd, masquerading, custom-detection, tier-2
+// Search terms: cron, launch, agent, daemon, systemd, writes, filecreated, filemodified, filerenamed, spool, library, launchagents, launchdaemons, devicefileevents
 // ----------------------------------------------------------------------------
 DeviceFileEvents
 | where Timestamp >= ago(30d)
@@ -156,6 +172,8 @@ DeviceFileEvents
 // What it catches: Successful public outbound connections initiated by Unix shells, interpreters, or transfer tools.
 // MITRE ATT&CK: T1071.001, T1059.004, T1105
 // Tuning: Exclude approved package manager, backup, and monitoring traffic that uses these binaries; baseline expected external endpoints.
+// Tags: cross-platform, linux-macos, network-events, script, ssh, tunnel, custom-detection, tier-2
+// Search terms: outbound, connections, unix, shells, transfer, tools, connectionsuccess, bash, dash, python, python3, perl, ruby
 // ----------------------------------------------------------------------------
 DeviceNetworkEvents
 | where Timestamp >= ago(7d)
@@ -171,6 +189,8 @@ DeviceNetworkEvents
 // What it catches: Successful public connections from Unix shells or transfer tools to ports outside a common allowlist.
 // MITRE ATT&CK: T1571, T1071.001
 // Tuning: Adjust the port allowlist for approved Unix services and proxies; verify uncommon destinations from shells or transfer tools.
+// Tags: cross-platform, linux-macos, network-events, script, ssh, tunnel, custom-detection, tier-2
+// Search terms: remote, ports, contacted, unix, shells, transfer, connectionsuccess, bash, dash, python, python3, perl, ruby
 // ----------------------------------------------------------------------------
 DeviceNetworkEvents
 | where Timestamp >= ago(7d)
@@ -188,6 +208,8 @@ DeviceNetworkEvents
 // What it catches: Failed interactive, network, and remote logon attempts with account and failure details.
 // MITRE ATT&CK: T1110.001, T1078
 // Tuning: Exclude approved jump hosts and vulnerability scanners; baseline expected failed SSH attempts from internal administration ranges.
+// Tags: cross-platform, linux-macos, logon-events, custom-detection, tier-2
+// Search terms: failed, remote, interactive, logons, logon, attempts, logonfailed, remoteinteractive, devicelogonevents
 // ----------------------------------------------------------------------------
 DeviceLogonEvents
 | where Timestamp >= ago(7d)
@@ -203,6 +225,8 @@ DeviceLogonEvents
 // What it catches: Accounts with repeated logon failures or successful activity across multiple devices or source addresses.
 // MITRE ATT&CK: T1110.001, T1078
 // Tuning: Raise thresholds for shared service accounts and jump hosts; review accounts with failures or successes across multiple devices or source addresses.
+// Tags: cross-platform, linux-macos, logon-events, hunting-only, tier-2
+// Search terms: logon, failure, breadth, summary, repeated, failures, logonfailed, logonsuccess, devicelogonevents
 // ----------------------------------------------------------------------------
 DeviceLogonEvents
 | where Timestamp >= ago(7d)

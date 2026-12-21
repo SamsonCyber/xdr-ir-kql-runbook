@@ -34,6 +34,8 @@
 // What it catches: Every vendor and product in TVM inventory with device and version counts across active devices.
 // MITRE ATT&CK: T1518
 // Tuning: Inventory is a snapshot. DeviceInfo anchors the window and restricts results to active devices.
+// Tags: software-inventory, software-change, device-inventory, hunting-only, tier-2
+// Search terms: full, software, inventory, summary, product, every, devicecount, deviceinfo, devicetvmsoftwareinventory
 // ----------------------------------------------------------------------------
 // Anchor on DeviceInfo because TVM inventory is a snapshot with no Timestamp column.
 DeviceTvmSoftwareInventory
@@ -53,6 +55,8 @@ DeviceTvmSoftwareInventory
 // What it catches: Products ranked by how many devices have them installed, with version spread and percent of fleet.
 // MITRE ATT&CK: T1518
 // Tuning: Fleet size comes from DeviceInfo in the window. Adjust the window to match your inventory cadence.
+// Tags: software-inventory, software-change, device-inventory, prevalence, hunting-only, tier-2
+// Search terms: software, prevalence, fleet, share, products, ranked, devicecount, deviceinfo, devicetvmsoftwareinventory
 // ----------------------------------------------------------------------------
 // Build the active device set inline, then reuse the same window for the denominator.
 DeviceTvmSoftwareInventory
@@ -75,6 +79,8 @@ DeviceTvmSoftwareInventory
 // What it catches: Products present on one or two active devices, with disk and registry install evidence.
 // MITRE ATT&CK: T1518, T1204.002
 // Tuning: Raise the DeviceCount threshold on large tenants. Evidence paths are dynamic arrays.
+// Tags: software-inventory, software-change, device-inventory, software-evidence, prevalence, hunting-only, tier-3
+// Search terms: software, installed, fewer, products, present, active, devicecount, deviceinfo, devicetvmsoftwareevidencebeta, devicetvmsoftwareinventory
 // ----------------------------------------------------------------------------
 // Limit the denominator to devices active in the window before computing rarity.
 DeviceTvmSoftwareInventory
@@ -111,6 +117,8 @@ DeviceTvmSoftwareInventory
 // What it catches: Software whose end-of-support date is already past or falls within the next 180 days.
 // MITRE ATT&CK: T1518
 // Tuning: Uses EndOfSupportDate as the filter so no specific status label is assumed.
+// Tags: software-inventory, software-change, device-inventory, vulnerability, hunting-only, tier-2
+// Search terms: end-of-support, unsupported, software, whose, date, already, devicecount, deviceinfo, devicetvmsoftwareinventory
 // ----------------------------------------------------------------------------
 // Active-device filter keeps stale inventory rows out of the end-of-support list.
 DeviceTvmSoftwareInventory
@@ -132,6 +140,8 @@ DeviceTvmSoftwareInventory
 // What it catches: High and critical CVEs on installed software versions, joined to CVSS score and exploit availability.
 // MITRE ATT&CK: T1518, T1203
 // Tuning: Narrow to Critical only after the first triage pass if volume is high.
+// Tags: software-inventory, software-change, device-inventory, vulnerability-inventory, vulnerability-kb, vulnerability, hunting-only, tier-3
+// Search terms: vulnerable, software, versions, cves, critical, installed, devicecount, deviceinfo, devicetvmsoftwarevulnerabilities, devicetvmsoftwarevulnerabilitieskb
 // ----------------------------------------------------------------------------
 // Restrict joins to active devices first to cut join cardinality.
 DeviceTvmSoftwareVulnerabilities
@@ -163,6 +173,8 @@ DeviceTvmSoftwareVulnerabilities
 // What it catches: New uninstall registry entries per device when inventory snapshots are too infrequent to show installs.
 // MITRE ATT&CK: T1518
 // Tuning: FirstSeen is the earliest write in the window, not the true install time. Registry paths include 32 and 64 bit views.
+// Tags: software-inventory, software-change, registry-events, hunting-only, tier-3
+// Search terms: software, installed, derived, uninstall, keys, registry, registrykeycreated, registryvalueset, microsoft, windows, currentversion, registryvaluename, firstseen
 // ----------------------------------------------------------------------------
 // Uninstall keys are written at install time, so key and value writes act as an install proxy.
 DeviceRegistryEvents
@@ -184,6 +196,8 @@ DeviceRegistryEvents
 // What it catches: Process creations whose command line installs software through msiexec, winget, chocolatey, or a setup binary.
 // MITRE ATT&CK: T1204.002, T1059
 // Tuning: Expect noise from patch and software deployment tooling. Exclude known management parents after baseline.
+// Tags: software-inventory, software-change, process-events, lolbin, custom-detection, tier-1
+// Search terms: install, msi, winget, choco, setup, executables, processcreated, bmsiexec, bwinget, bchoco, bsetup, w.-, binstaller
 // ----------------------------------------------------------------------------
 DeviceProcessEvents
 | where Timestamp >= ago(30d)
@@ -199,6 +213,8 @@ DeviceProcessEvents
 // What it catches: Process creations whose command line uninstalls software through msiexec, winget, chocolatey, wmic product, or Uninstall-Package.
 // MITRE ATT&CK: T1204.002, T1562.001
 // Tuning: Watch for uninstalls of security agents and management tools first.
+// Tags: software-inventory, software-change, process-events, lolbin, custom-detection, tier-1
+// Search terms: uninstall, msi, winget, choco, wmic, creations, processcreated, bmsiexec, bwmic, product, bcall, bwinget, bchoco
 // ----------------------------------------------------------------------------
 DeviceProcessEvents
 | where Timestamp >= ago(30d)
@@ -214,6 +230,8 @@ DeviceProcessEvents
 // What it catches: GUID product codes seen in msiexec command lines and in uninstall registry keys, with install or uninstall operation and device spread.
 // MITRE ATT&CK: T1518
 // Tuning: Product codes are the key for pivoting to the Windows Installer log and the source media path.
+// Tags: software-inventory, software-change, process-events, registry-events, lolbin, recon, hunting-only, tier-3
+// Search terms: msi, product, code, discovery, registry, guid, msiexec, a-fa-f, uninstall, install, currentversion, registrykey, productcode, devicecount
 // ----------------------------------------------------------------------------
 // Pull product codes from msiexec command lines; the GUID comes from the installer argument.
 union (
@@ -245,6 +263,8 @@ union (
 // What it catches: Installer processes that spawn service creation or registration utilities such as sc, net, regsvr32, or New-Service.
 // MITRE ATT&CK: T1543.003
 // Tuning: Extend the installer list with your software deployment tools. Review sc create entries on nonstandard binary paths.
+// Tags: software-inventory, software-change, process-events, powershell, lolbin, psexec, service-persistence, custom-detection, tier-2
+// Search terms: installer-driven, service, installer, spawn, creation, registration, processcreated, msiexec.exe, setup.exe, install.exe, installer.exe, winget.exe, choco.exe
 // ----------------------------------------------------------------------------
 DeviceProcessEvents
 | where Timestamp >= ago(30d)
@@ -269,6 +289,8 @@ DeviceProcessEvents
 // What it catches: Inventory rows whose TVM evidence was last seen inside the window, a proxy for newly observed software per device.
 // MITRE ATT&CK: T1518
 // Tuning: TVM inventory is a snapshot. Evidence last seen is not first-installed time. Use 1d windows for change tracking.
+// Tags: software-inventory, software-change, device-inventory, software-evidence, hunting-only, tier-3
+// Search terms: newly, evidenced, software, version, tvm, inventory, deviceinfo, devicetvmsoftwareevidencebeta, devicetvmsoftwareinventory
 // ----------------------------------------------------------------------------
 // DeviceInfo supplies the timestamp anchor and restricts evidence to active devices.
 DeviceTvmSoftwareInventory
@@ -295,6 +317,8 @@ DeviceTvmSoftwareInventory
 // What it catches: Creations, deletions, and value writes in the Uninstall registry hive that record software registration or removal.
 // MITRE ATT&CK: T1518, T1204.002
 // Tuning: Add your patch tooling publisher or process to a suppression list rather than trimming values.
+// Tags: software-inventory, software-change, registry-events, mass-delete, custom-detection, tier-2
+// Search terms: uninstall, registry, key, creations, deletions, writes, microsoft, windows, currentversion, registryvaluename, deviceregistryevents
 // ----------------------------------------------------------------------------
 DeviceRegistryEvents
 | where Timestamp >= ago(30d)
@@ -310,6 +334,8 @@ DeviceRegistryEvents
 // What it catches: Process creations whose binary sits in Temp, AppData, Downloads, INetCache, or a public user folder.
 // MITRE ATT&CK: T1204.002, T1059
 // Tuning: Exclude signed auto-updaters by signer or folder after reviewing the first day.
+// Tags: software-inventory, software-change, process-events, download, custom-detection, tier-2
+// Search terms: application, execution, temp, profile, creations, whose, processcreated, appdata, local, deviceprocessevents
 // ----------------------------------------------------------------------------
 DeviceProcessEvents
 | where Timestamp >= ago(30d)
@@ -325,6 +351,8 @@ DeviceProcessEvents
 // What it catches: Every browser extension seen by TVM with device count, risk label, version spread, and activation states.
 // MITRE ATT&CK: T1176
 // Tuning: DeviceInfo anchors the timestamp filter. ExtensionRisk labels are tenant supplied.
+// Tags: software-inventory, software-change, device-inventory, browser-extensions, browser, browser-extension, hunting-only, tier-2
+// Search terms: browser, extension, inventory, every, seen, tvm, devicecount, deviceinfo, devicetvmbrowserextensions
 // ----------------------------------------------------------------------------
 // DeviceInfo session rows provide the timestamp budget for the snapshot extension table.
 DeviceTvmBrowserExtensions
@@ -344,6 +372,8 @@ DeviceTvmBrowserExtensions
 // What it catches: Installed browser extensions joined to their declared permissions so risky permissions can be triaged per device count.
 // MITRE ATT&CK: T1176
 // Tuning: Filter PermissionRisks for your top risk label after reviewing the label set returned here.
+// Tags: software-inventory, software-change, device-inventory, browser-extensions, browser-extension-kb, browser, exposure, browser-extension, hunting-only, tier-4
+// Search terms: browser, extension, permission, exposure, installed, extensions, devicecount, deviceinfo, devicetvmbrowserextensions, devicetvmbrowserextensionskb
 // ----------------------------------------------------------------------------
 // Candidate exposure list: only extensions installed on active devices.
 DeviceTvmBrowserExtensions
@@ -376,6 +406,8 @@ DeviceTvmBrowserExtensions
 // What it catches: An MSI uninstall of a product code followed by an install of the same product code on the same device within seven days.
 // MITRE ATT&CK: T1204.002, T1562.001
 // Tuning: Shorten the window for tamper detection. Legitimate repair flows can match and should be baselined.
+// Tags: software-inventory, software-change, process-events, lolbin, attack-chain, hunting-only, tier-4
+// Search terms: software, removal, followed, reinstall, msi, uninstall, bmsiexec, a-fa-f, hour, deviceprocessevents
 // ----------------------------------------------------------------------------
 // Stage 1: collect uninstalls with the extracted product code and time.
 DeviceProcessEvents
@@ -404,6 +436,8 @@ DeviceProcessEvents
 // What it catches: Device-level counts of install commands, uninstall commands, and uninstall registry key deletions, with the last change time.
 // MITRE ATT&CK: T1204.002, T1518
 // Tuning: Use this as the rollup view and pivot to 14.7, 14.8, or 14.12 for the underlying events.
+// Tags: software-inventory, software-change, process-events, registry-events, lolbin, mass-delete, hunting-only, tier-3
+// Search terms: per-device, software, summary, window, device-level, counts, bmsiexec, bwinget, install, bchoco, bwmic, product, bcall
 // ----------------------------------------------------------------------------
 // Stage 1: install commands normalized to one ChangeType.
 union (
@@ -436,6 +470,8 @@ union (
 // What it catches: Devices whose TVM info gathering is older than 24 hours, so inventory answers are known to be stale before triage.
 // MITRE ATT&CK: T1518
 // Tuning: 24 hours is a starting threshold. Raise it if your gathering schedule is weekly.
+// Tags: software-inventory, software-change, device-inventory, tvm-info, hunting-only, tier-2
+// Search terms: tvm, inventory, freshness, whose, info, gathering, hour, deviceinfo, devicetvminfogathering
 // ----------------------------------------------------------------------------
 // max(LastSeenTime) gives the last successful TVM gathering; now() gives the age.
 DeviceTvmInfoGathering

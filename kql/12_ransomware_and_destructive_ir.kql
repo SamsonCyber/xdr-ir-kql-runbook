@@ -32,6 +32,8 @@
 // What it catches: Command lines that delete volume shadow copies or shadow copy storage.
 // MITRE ATT&CK: T1490
 // Tuning: Backup software may invoke shadow copy management; verify the parent process chain.
+// Tags: ransomware, destructive-impact, process-events, cloud-storage, powershell, lolbin, shadow-copy, mass-delete, custom-detection, tier-1
+// Search terms: shadow, copy, deletion, vssadmin, wmic, powershell, shadowcopy, delete, win32_shadowcopy, remove, shadows, deviceprocessevents
 // ----------------------------------------------------------------------------
 DeviceProcessEvents
 | where Timestamp >= ago(7d)
@@ -47,6 +49,8 @@ DeviceProcessEvents
 // What it catches: Commands that delete backup catalogs or disable Windows recovery settings.
 // MITRE ATT&CK: T1490
 // Tuning: Change management tools may alter boot settings; confirm against approved maintenance.
+// Tags: ransomware, destructive-impact, process-events, boot-config, shadow-copy, mass-delete, custom-detection, tier-1
+// Search terms: backup, catalog, deletion, recovery, disable, delete, wbadmin, bcdedit, recoveryenabled, bootstatuspolicy, ignoreallfailures, reagentc, bootsect
 // ----------------------------------------------------------------------------
 DeviceProcessEvents
 | where Timestamp >= ago(7d)
@@ -66,6 +70,8 @@ DeviceProcessEvents
 // What it catches: A device renaming or modifying many distinct files across several folders in five minutes.
 // MITRE ATT&CK: T1486
 // Tuning: File servers, backup jobs, and bulk update tools can exceed this threshold.
+// Tags: ransomware, destructive-impact, file-events, masquerading, hunting-only, tier-3
+// Search terms: mass, rename, modification, renaming, modifying, many, filerenamed, filemodified, devicefileevents
 // ----------------------------------------------------------------------------
 DeviceFileEvents
 | where Timestamp >= ago(7d)
@@ -82,6 +88,8 @@ DeviceFileEvents
 // What it catches: File names associated with ransom notes or encrypted file extensions.
 // MITRE ATT&CK: T1486, T1491
 // Tuning: Review false positives from legitimate recovery tools and encrypted backup products.
+// Tags: ransomware, destructive-impact, file-events, custom-detection, tier-1
+// Search terms: ransomware, note, encrypted, extensions, ransom, notes, readme, decrypt, restore, recover, unlock, your, help, devicefileevents
 // ----------------------------------------------------------------------------
 DeviceFileEvents
 | where Timestamp >= ago(7d)
@@ -96,6 +104,8 @@ DeviceFileEvents
 // What it catches: Processes using encryption utilities with encryption-related command arguments.
 // MITRE ATT&CK: T1486, T1560.001
 // Tuning: Confirm approved encryption workflows before escalating.
+// Tags: ransomware, destructive-impact, process-events, lolbin, archive, custom-detection, tier-2
+// Search terms: encryption, tool, utilities, encryption-related, openssl.exe, gpg.exe, gpg2.exe, age.exe, z.exe, rar.exe, winrar.exe, cipher.exe, certutil.exe
 // ----------------------------------------------------------------------------
 DeviceProcessEvents
 | where Timestamp >= ago(7d)
@@ -116,6 +126,8 @@ DeviceProcessEvents
 // What it catches: Service control commands that stop security, backup, database, or recovery services.
 // MITRE ATT&CK: T1489, T1562.001
 // Tuning: Patch and maintenance automation may stop services; verify change tickets.
+// Tags: ransomware, destructive-impact, process-events, powershell, cron, shadow-copy, custom-detection, tier-2
+// Search terms: service, stops, backup, database, recovery, services, net.exe, net1.exe, sc.exe, powershell.exe, pwsh.exe, bstop, stop-service
 // ----------------------------------------------------------------------------
 DeviceProcessEvents
 | where Timestamp >= ago(7d)
@@ -131,6 +143,8 @@ DeviceProcessEvents
 // What it catches: Commands that clear Windows event logs.
 // MITRE ATT&CK: T1070.001
 // Tuning: Log management agents generally read logs and should not clear them.
+// Tags: ransomware, destructive-impact, process-events, powershell, event-log, custom-detection, tier-1
+// Search terms: log, clearing, clear, windows, logs, wevtutil, clear-log, clear-eventlog, remove-eventlog, wevtutil.exe, powershell.exe, pwsh.exe
 // ----------------------------------------------------------------------------
 DeviceProcessEvents
 | where Timestamp >= ago(7d)
@@ -145,6 +159,8 @@ DeviceProcessEvents
 // What it catches: Commands that overwrite free space, wipe disks, or securely delete files.
 // MITRE ATT&CK: T1485, T1561.002
 // Tuning: Disk imaging and decommissioning tools can match; verify the host role.
+// Tags: ransomware, destructive-impact, process-events, wiper, mass-delete, custom-detection, tier-1
+// Search terms: disk, wipe, secure, deletion, overwrite, free, cipher.exe, sdelete.exe, sdelete64.exe, format.com, diskpart.exe, cipher, sdelete
 // ----------------------------------------------------------------------------
 DeviceProcessEvents
 | where Timestamp >= ago(7d)
@@ -159,6 +175,8 @@ DeviceProcessEvents
 // What it catches: Directory operations that delete, disable, remove, revoke, or reset accounts.
 // MITRE ATT&CK: T1531, T1098
 // Tuning: Validate ActionType values in the tenant and exclude approved bulk lifecycle jobs.
+// Tags: ransomware, destructive-impact, identity-directory, wiper, custom-detection, tier-2
+// Search terms: destructive, identity, directory, operations, delete, disable, remove, revoke, reset, identitydirectoryevents
 // ----------------------------------------------------------------------------
 IdentityDirectoryEvents
 | where Timestamp >= ago(7d)
@@ -172,6 +190,8 @@ IdentityDirectoryEvents
 // What it catches: Registry writes to recovery, shadow copy, backup, or system policy security values.
 // MITRE ATT&CK: T1562.001, T1490
 // Tuning: Group policy processing and endpoint management tools may write these keys.
+// Tags: ransomware, destructive-impact, registry-events, defender-tamper, shadow-copy, custom-detection, tier-2
+// Search terms: registry, security, recovery, tampering, writes, shadow, windows, defender, policies, system, shadowcopy, backup, disable
 // ----------------------------------------------------------------------------
 DeviceRegistryEvents
 | where Timestamp >= ago(7d)
@@ -192,6 +212,8 @@ DeviceRegistryEvents
 // What it catches: Recovery or backup sabotage followed by a ransom note and mass file changes on one device.
 // MITRE ATT&CK: T1490, T1486, T1070.001
 // Tuning: Review the complete process lineage and confirm legitimate recovery operations.
+// Tags: ransomware, destructive-impact, file-events, process-events, event-log, masquerading, shadow-copy, mass-delete, hunting-only, tier-4
+// Search terms: pre-ransomware, staging, encryption, chain, recovery, backup, shadowcopy, vssadmin, wbadmin, recoveryenabled, reagentc, wevtutil, cipher, devicefileevents
 // ----------------------------------------------------------------------------
 // Find recovery, backup, log, and wipe preparation commands and retain their timing per device.
 DeviceProcessEvents
@@ -224,6 +246,8 @@ DeviceProcessEvents
 // What it catches: Deletion of backup, recovery, shadow copy, or system state files.
 // MITRE ATT&CK: T1490, T1485
 // Tuning: Backup retention tools legitimately delete old backup files; baseline their accounts.
+// Tags: ransomware, destructive-impact, file-events, shadow-copy, mass-delete, custom-detection, tier-2
+// Search terms: recovery, backup, directory, deletion, shadow, copy, filedeleted, windowsimagebackup, windows, system32, config, regback, system, devicefileevents
 // ----------------------------------------------------------------------------
 DeviceFileEvents
 | where Timestamp >= ago(7d)

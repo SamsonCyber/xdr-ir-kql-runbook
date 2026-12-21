@@ -65,6 +65,8 @@ Rules:
 // What it catches: Processes holding long TLS sessions to low-prevalence IPs.
 // MITRE ATT&CK: T1071.001
 // Tuning: Raise the session duration threshold for approved VPN and backup services.
+// Tags: c2, network-events, beaconing, hunting-only, tier-2
+// Search terms: long-lived, tls, rare, destination, sessionduration, remoteip
 // ----------------------------------------------------------------------------
 ```
 
@@ -75,6 +77,8 @@ Required lines:
 - `// What it catches: <one sentence, one line>`
 - `// MITRE ATT&CK: <comma-separated Txxxx or TAxxxx IDs>` (use `N/A (triage)` only when no technique applies)
 - `// Tuning: <short note>` (thresholds, expected noise, or environment exclusions)
+- `// Tags: <comma-separated lowercase hyphenated tags>` (at least two: domain, behavior, table family, tier, and classification)
+- `// Search terms: <comma-separated lowercase search phrases>` (at least four high-signal analyst terms, process names, action types, fields, or table names; 60 characters max per term)
 
 Optional lines:
 
@@ -173,9 +177,10 @@ Three files are deterministic outputs of `scripts/generate_docs.py`:
 
 - `kql/README.md`: file and section catalog, file anatomy, and maintenance commands.
 - `docs/QUERY_INDEX.md`: every query grouped by file and named section with tier, classification, MITRE mapping, title, and description.
+- `docs/QUERY_TAGS.md`: generated tag vocabulary plus every query's tags and search terms for fast lookup.
 - `docs/MITRE_COVERAGE.md`: technique coverage and single-query techniques.
 
-Do not hand-edit those three files. Edit the KQL query headers and banners, then run:
+Do not hand-edit the generated files. Edit the KQL query headers and banners, then run:
 
 ```bash
 python scripts/generate_docs.py

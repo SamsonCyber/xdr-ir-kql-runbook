@@ -32,6 +32,8 @@
 // What it catches: Office or browser processes that launch command shells or script and download utilities.
 // MITRE ATT&CK: T1204.002, T1059
 // Tuning: Exclude approved document automation and browser extensions that spawn scripts; baseline legitimate Office and browser child processes before enabling.
+// Tags: quick-triage, triage, process-events, office, browser, powershell, lolbin, script, custom-detection, tier-1
+// Search terms: office, browser, spawning, shell, lolbin, launch, winword.exe, excel.exe, powerpnt.exe, outlook.exe, msaccess.exe, mspub.exe, visio.exe
 // ----------------------------------------------------------------------------
 DeviceProcessEvents
 | where Timestamp >= ago(7d)
@@ -46,6 +48,8 @@ DeviceProcessEvents
 // What it catches: New executable, script, or installer files created in temporary, roaming, or public folders.
 // MITRE ATT&CK: T1105, T1204.002
 // Tuning: Exclude approved software installers and updater paths; tune the writable-folder list for developer and build hosts.
+// Tags: quick-triage, triage, file-events, html-smuggling, script, custom-detection, tier-1
+// Search terms: executable, script, written, temp, installer, created, filecreated, devicefileevents
 // ----------------------------------------------------------------------------
 DeviceFileEvents
 | where Timestamp >= ago(7d)
@@ -61,6 +65,8 @@ DeviceFileEvents
 // What it catches: PowerShell processes started with encoding, hidden window, or bypass arguments.
 // MITRE ATT&CK: T1059.001, T1027
 // Tuning: Exclude known administrative scripts that use encoding or hidden windows; verify the parent process and signer before alerting.
+// Tags: quick-triage, triage, process-events, powershell, encoded, custom-detection, tier-1
+// Search terms: encoded, hidden, powershell, started, encoding, window, powershell.exe, pwsh.exe, encodedcommand, frombase64string, windowstyle, executionpolicy, bypass
 // ----------------------------------------------------------------------------
 DeviceProcessEvents
 | where Timestamp >= ago(7d)
@@ -75,6 +81,8 @@ DeviceProcessEvents
 // What it catches: Creation of a new service key under the Windows Services registry path.
 // MITRE ATT&CK: T1543.003
 // Tuning: Registry writes from approved software deployment tools are common; exclude by signer or path.
+// Tags: quick-triage, triage, registry-events, service-persistence, custom-detection, tier-1
+// Search terms: windows, service, registry, key, created, creation, registrykeycreated, services, deviceregistryevents
 // ----------------------------------------------------------------------------
 DeviceRegistryEvents
 | where Timestamp >= ago(30d)
@@ -89,6 +97,8 @@ DeviceRegistryEvents
 // What it catches: Registry value writes under Run or RunOnce autostart keys.
 // MITRE ATT&CK: T1547.001
 // Tuning: Exclude approved software and management agents that write Run values; baseline installer activity over 30 days.
+// Tags: quick-triage, triage, registry-events, run-key, custom-detection, tier-1
+// Search terms: run, runonce, registry, changed, writes, autostart, registryvalueset, currentversion, deviceregistryevents
 // ----------------------------------------------------------------------------
 DeviceRegistryEvents
 | where Timestamp >= ago(30d)
@@ -103,6 +113,8 @@ DeviceRegistryEvents
 // What it catches: Registry activity under Windows Defender exclusion paths.
 // MITRE ATT&CK: T1562.001
 // Tuning: Treat security tooling or approved administration scripts that add exclusions as expected noise only after change validation.
+// Tags: quick-triage, triage, registry-events, defender-tamper, custom-detection, tier-1
+// Search terms: windows, defender, exclusion, registry, exclusions, registrykeycreated, registryvalueset, deviceregistryevents
 // ----------------------------------------------------------------------------
 DeviceRegistryEvents
 | where Timestamp >= ago(30d)
@@ -117,6 +129,8 @@ DeviceRegistryEvents
 // What it catches: Successful public outbound connections to ports outside the common allowlist.
 // MITRE ATT&CK: T1571
 // Tuning: Adjust the port list for environment-specific applications and proxies.
+// Tags: quick-triage, triage, network-events, custom-detection, tier-1
+// Search terms: outbound, connection, port, successful, connections, ports, connectionsuccess, devicenetworkevents
 // ----------------------------------------------------------------------------
 DeviceNetworkEvents
 | where Timestamp >= ago(7d)
@@ -133,6 +147,8 @@ DeviceNetworkEvents
 // What it catches: schtasks, at, or PowerShell Register-ScheduledTask execution.
 // MITRE ATT&CK: T1053.005
 // Tuning: Exclude approved inventory, patch, and backup task registration; compare task paths against deployment baselines.
+// Tags: quick-triage, triage, process-events, powershell, scheduled-task, custom-detection, tier-1
+// Search terms: scheduled, task, creation, modification, schtasks, powershell, schtasks.exe, create, at.exe, powershell.exe, pwsh.exe, register-scheduledtask
 // ----------------------------------------------------------------------------
 DeviceProcessEvents
 | where Timestamp >= ago(30d)
@@ -148,6 +164,8 @@ DeviceProcessEvents
 // What it catches: Local user creation or addition to the local administrators group.
 // MITRE ATT&CK: T1136.001, T1098
 // Tuning: Exclude approved local account provisioning and support scripts; verify the initiating parent and change ticket.
+// Tags: quick-triage, triage, process-events, powershell, custom-detection, tier-1
+// Search terms: local, administrators, creation, addition, group, net.exe, net1.exe, localgroup, powershell.exe, pwsh.exe, new-localuser, add-localgroupmember, useradd.exe
 // ----------------------------------------------------------------------------
 DeviceProcessEvents
 | where Timestamp >= ago(7d)
@@ -163,6 +181,8 @@ DeviceProcessEvents
 // What it catches: Script or web shell file creation under common web server directories.
 // MITRE ATT&CK: T1505.003
 // Tuning: Exclude approved web deployment and patch tools; confirm the creating process and whether the file content matches web shell behavior.
+// Tags: quick-triage, triage, file-events, script, web-shell, custom-detection, tier-1
+// Search terms: web, shell, drop, root, script, creation, filecreated, aspx, ashx, asmx, jspx, inetpub, wwwroot, devicefileevents
 // ----------------------------------------------------------------------------
 DeviceFileEvents
 | where Timestamp >= ago(7d)
@@ -178,6 +198,8 @@ DeviceFileEvents
 // What it catches: Processes whose image path sits in user-writable or temporary folders.
 // MITRE ATT&CK: T1204.002, T1059
 // Tuning: Exclude signed updater and installer binaries that run from Downloads; tune the path list for approved portable apps.
+// Tags: quick-triage, triage, process-events, download, custom-detection, tier-1
+// Search terms: execution, temp, downloads, whose, image, sits, deviceprocessevents
 // ----------------------------------------------------------------------------
 DeviceProcessEvents
 | where Timestamp >= ago(7d)
@@ -191,6 +213,8 @@ DeviceProcessEvents
 // What it catches: Public network connections initiated by scripting hosts or system binaries.
 // MITRE ATT&CK: T1071.001, T1059
 // Tuning: Exclude approved scripts and admin tools that call external APIs; baseline common script-host destinations before alerting.
+// Tags: quick-triage, triage, network-events, powershell, lolbin, script, bits-job, custom-detection, tier-1
+// Search terms: script, lolbin, making, outbound, connection, connections, connectionsuccess, powershell.exe, pwsh.exe, wscript.exe, cscript.exe, mshta.exe, rundll32.exe
 // ----------------------------------------------------------------------------
 DeviceNetworkEvents
 | where Timestamp >= ago(7d)
@@ -212,6 +236,8 @@ DeviceNetworkEvents
 // What it catches: PowerShell encoded commands that also reference download or web client patterns.
 // MITRE ATT&CK: T1059.001, T1105, T1027
 // Tuning: Expect administrative and monitoring scripts that combine encoding with web requests; verify the destination and parent process.
+// Tags: quick-triage, triage, process-events, powershell, encoded, download, ioc, custom-detection, tier-2
+// Search terms: encoded, powershell, download, cradle, indicators, reference, powershell.exe, pwsh.exe, encodedcommand, frombase64string, downloadstring, downloadfile, webclient
 // ----------------------------------------------------------------------------
 DeviceProcessEvents
 | where Timestamp >= ago(7d)
@@ -227,6 +253,8 @@ DeviceProcessEvents
 // What it catches: LOLBin execution using remote URLs, scriptlets, shell execution, or decode switches.
 // MITRE ATT&CK: T1218, T1140, T1105
 // Tuning: Exclude approved packaging, certificate, and admin scripts using these binaries; confirm remote URL or scriptlet context before escalation.
+// Tags: quick-triage, triage, process-events, encoded, lolbin, bits-job, custom-detection, tier-2
+// Search terms: system, binary, proxy, execution, lolbin, remote, certutil.exe, mshta.exe, rundll32.exe, regsvr32.exe, installutil.exe, regasm.exe, regsvcs.exe
 // ----------------------------------------------------------------------------
 DeviceProcessEvents
 | where Timestamp >= ago(7d)
@@ -241,6 +269,8 @@ DeviceProcessEvents
 // What it catches: LSASS dump patterns, SAM or SYSTEM hive saves, and ntdsutil or esentutl activity.
 // MITRE ATT&CK: T1003.001, T1003.002, T1003.003
 // Tuning: Exclude authorized crash dump collection and backup agents; verify signer and target path before treating a dump as credential theft.
+// Tags: quick-triage, triage, process-events, lsass, credential-dump, ntds, custom-detection, tier-2
+// Search terms: credential, dump, tooling, registry, hive, save, lsass, minidump, comsvcs, procdump, comsvcs.dll, reg.exe, hklm
 // ----------------------------------------------------------------------------
 DeviceProcessEvents
 | where Timestamp >= ago(7d)
@@ -257,6 +287,8 @@ DeviceProcessEvents
 // What it catches: Run, RunOnce, and Winlogon registry value writes with process context.
 // MITRE ATT&CK: T1547.001, T1547.004
 // Tuning: Exclude approved software and management agents that write Winlogon or Run values; baseline legitimate autostart changes over 30 days.
+// Tags: quick-triage, triage, registry-events, run-key, custom-detection, tier-2
+// Search terms: autostart, registry, written, run, runonce, winlogon, registryvalueset, currentversion, deviceregistryevents
 // ----------------------------------------------------------------------------
 DeviceRegistryEvents
 | where Timestamp >= ago(30d)
@@ -271,6 +303,8 @@ DeviceRegistryEvents
 // What it catches: Successful RemoteInteractive logons with source IP and administrator context.
 // MITRE ATT&CK: T1021.001
 // Tuning: Exclude approved jump hosts and helpdesk ranges if they dominate results; review new source IP and administrator context.
+// Tags: quick-triage, triage, logon-events, rdp, timeline, custom-detection, tier-2
+// Search terms: remote, interactive, rdp, logon, timeline, successful, logonsuccess, remoteinteractive, devicelogonevents
 // ----------------------------------------------------------------------------
 DeviceLogonEvents
 | where Timestamp >= ago(7d)
@@ -286,6 +320,8 @@ DeviceLogonEvents
 // What it catches: Archive files over 10 MB created with the creating process and command line.
 // MITRE ATT&CK: T1560.001
 // Tuning: Raise the size threshold in environments with frequent legitimate backup or build archives.
+// Tags: quick-triage, triage, file-events, archive, custom-detection, tier-2
+// Search terms: large, archive, created, endpoint, creating, filecreated, devicefileevents
 // ----------------------------------------------------------------------------
 DeviceFileEvents
 | where Timestamp >= ago(7d)
@@ -307,6 +343,8 @@ DeviceFileEvents
 // What it catches: Devices with Critical or High CVEs joined to device exposure metadata.
 // MITRE ATT&CK: T1203, T1190
 // Tuning: DeviceTvmSoftwareVulnerabilities is a current snapshot and has no Timestamp column; the DeviceInfo join supplies the time bound.
+// Tags: quick-triage, triage, device-inventory, vulnerability-inventory, exposure, vulnerability, hunting-only, tier-2
+// Search terms: internet-facing, critical, vulnerabilities, cves, joined, exposure, deviceinfo, devicetvmsoftwarevulnerabilities, exposurelevel
 // ----------------------------------------------------------------------------
 DeviceInfo
 | where Timestamp >= ago(7d)
@@ -328,6 +366,8 @@ DeviceInfo
 // What it catches: Files downloaded from a URL that are executed on the same device within one hour.
 // MITRE ATT&CK: T1105, T1204.002
 // Tuning: Exclude approved updater and install flows; raise the one-hour execution window for slow downloaders after baseline review.
+// Tags: quick-triage, triage, file-events, process-events, html-smuggling, download, archive, attack-chain, hunting-only, tier-3
+// Search terms: download, execute, chain, hash, downloaded, url, filecreated, devicefileevents, deviceprocessevents
 // ----------------------------------------------------------------------------
 DeviceFileEvents
 | where Timestamp >= ago(7d)
@@ -352,6 +392,8 @@ DeviceFileEvents
 // What it catches: Processes spawned by Office that connect to a remote endpoint within 15 minutes.
 // MITRE ATT&CK: T1204.002, T1071
 // Tuning: Exclude Office add-ins and browser automation that legitimately launch helper processes; baseline approved Office child processes.
+// Tags: quick-triage, triage, network-events, process-events, office, powershell, lolbin, script, hunting-only, tier-3
+// Search terms: office, child, making, connection, spawned, connect, winword.exe, excel.exe, powerpnt.exe, outlook.exe, msaccess.exe, mspub.exe, visio.exe
 // ----------------------------------------------------------------------------
 DeviceProcessEvents
 | where Timestamp >= ago(7d)
@@ -376,6 +418,8 @@ DeviceProcessEvents
 // What it catches: Credential dump activity followed by archive creation on the same device within 30 minutes.
 // MITRE ATT&CK: T1003, T1560.001
 // Tuning: Exclude approved backup and archive tools; verify the credential tool signer and archive destination before escalation.
+// Tags: quick-triage, triage, file-events, process-events, lsass, credential-dump, ntds, archive, hunting-only, tier-3
+// Search terms: credential, access, followed, archive, creation, dump, lsass, minidump, comsvcs, procdump, ntds.dit, reg.exe, save, devicefileevents
 // ----------------------------------------------------------------------------
 DeviceProcessEvents
 | where Timestamp >= ago(7d)
@@ -401,6 +445,8 @@ DeviceProcessEvents
 // What it catches: Newly created service registry keys followed by a matching process public connection within one hour.
 // MITRE ATT&CK: T1543.003, T1071
 // Tuning: Exclude approved service installers and updater agents that connect to vendor endpoints; baseline service names and domains.
+// Tags: quick-triage, triage, network-events, registry-events, service-persistence, c2, attack-chain, hunting-only, tier-3
+// Search terms: service, install, followed, egress, newly, created, registrykeycreated, services, connectionsuccess, devicenetworkevents, deviceregistryevents
 // ----------------------------------------------------------------------------
 DeviceRegistryEvents
 | where Timestamp >= ago(7d)
@@ -427,6 +473,8 @@ DeviceRegistryEvents
 // What it catches: Successful remote or network logons followed by processes sharing the same LogonId.
 // MITRE ATT&CK: T1021, T1059
 // Tuning: Exclude approved remote administration sessions; baseline normal RDP and network logon process starts per admin account.
+// Tags: quick-triage, triage, logon-events, process-events, smb, attack-chain, hunting-only, tier-3
+// Search terms: remote, logon, followed, execution, session, successful, logonsuccess, remoteinteractive, devicelogonevents, deviceprocessevents
 // ----------------------------------------------------------------------------
 DeviceLogonEvents
 | where Timestamp >= ago(7d)
@@ -459,6 +507,8 @@ DeviceLogonEvents
 // What it catches: Shadow copy, backup, or event log destruction followed by 100 or more file renames.
 // MITRE ATT&CK: T1490, T1486, T1070.001
 // Tuning: Exclude approved backup, patch, and migration jobs; verify destructive command context and tune the 100-rename threshold for file servers.
+// Tags: quick-triage, triage, file-events, process-events, lolbin, boot-config, event-log, masquerading, hunting-only, tier-4
+// Search terms: recovery, inhibition, followed, mass, renaming, shadow, vssadmin.exe, delete, shadows, wmic.exe, shadowcopy, bcdedit.exe, recoveryenabled, devicefileevents
 // ----------------------------------------------------------------------------
 DeviceProcessEvents
 | where Timestamp >= ago(7d)
@@ -486,6 +536,8 @@ DeviceProcessEvents
 // What it catches: Parent and child process name pairs seen on two or fewer devices and five or fewer times.
 // MITRE ATT&CK: T1059, T1204.002
 // Tuning: Raise HostCount in large or freshly onboarded tenants to avoid baseline noise.
+// Tags: quick-triage, triage, process-events, prevalence, hunting-only, tier-4
+// Search terms: parent, child, pairs, seen, fewer, five, deviceprocessevents
 // ----------------------------------------------------------------------------
 DeviceProcessEvents
 | where Timestamp >= ago(7d)
@@ -505,6 +557,8 @@ DeviceProcessEvents
 // What it catches: Low-prevalence binaries run from temp or public paths that connect to public IPs within 15 minutes.
 // MITRE ATT&CK: T1105, T1071.001, T1204.002
 // Tuning: Exclude approved portable apps and updater binaries in temp paths; tune HostCount for large or fresh tenants.
+// Tags: quick-triage, triage, network-events, process-events, prevalence, hunting-only, tier-4
+// Search terms: temp, connection, low-prevalence, binaries, run, connect, sha256, proctime, processuniqueid, procreportid, deviceprocessevents, hostcount, firstseen
 // ----------------------------------------------------------------------------
 DeviceProcessEvents
 | where Timestamp >= ago(7d)
@@ -538,6 +592,8 @@ DeviceProcessEvents
 // What it catches: LSASS dump activity on one device followed within 24 hours by RemoteInteractive logon by the same account elsewhere.
 // MITRE ATT&CK: T1003.001, T1021.001
 // Tuning: Exclude authorized security testing and crash dump collection; verify the credential dump signer and the later remote logon source.
+// Tags: quick-triage, triage, logon-events, process-events, lsass, credential-dump, rdp, attack-chain, hunting-only, tier-4
+// Search terms: credential, dump, remote, interactive, logon, lsass, minidump, comsvcs, procdump, logonsuccess, remoteinteractive, devicelogonevents
 // ----------------------------------------------------------------------------
 DeviceProcessEvents
 | where Timestamp >= ago(7d)
@@ -561,6 +617,8 @@ DeviceProcessEvents
 // What it catches: High-count public connections from one process to one endpoint spread regularly over the window.
 // MITRE ATT&CK: T1071, T1571
 // Tuning: Beacon detection is environment-sensitive; review ConnCount and RegularityRatio before alerting.
+// Tags: quick-triage, triage, network-events, hunting-only, tier-4
+// Search terms: regular, outbound, connection, pattern, endpoint, high-count, connectionsuccess, minute, devicenetworkevents
 // ----------------------------------------------------------------------------
 DeviceNetworkEvents
 | where Timestamp >= ago(7d)
@@ -580,6 +638,8 @@ DeviceNetworkEvents
 // What it catches: Two or more Defender, firewall, or service tampering commands on the same device.
 // MITRE ATT&CK: T1562.001, T1562.002, T1562.004
 // Tuning: Exclude approved security administration and patching scripts; confirm the target service or registry value is a defense control.
+// Tags: quick-triage, triage, process-events, powershell, defender-tamper, firewall, hunting-only, tier-4
+// Search terms: repeated, security, control, tampering, defender, firewall, sc.exe, net.exe, net1.exe, stop, delete, config, windefend
 // ----------------------------------------------------------------------------
 DeviceProcessEvents
 | where Timestamp >= ago(7d)

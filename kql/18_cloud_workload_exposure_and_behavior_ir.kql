@@ -37,6 +37,8 @@
 // What it catches: Interactive shells, downloaders, and tunneling tools launched in cloud hosts or containers.
 // MITRE ATT&CK: T1059.004, T1610, T1609
 // Tuning: Application containers may launch shells during startup; exclude approved images and entrypoints.
+// Tags: cloud-workload, ai-agent, cloud-process, powershell, lolbin, script, download, tunnel, custom-detection, tier-2
+// Search terms: shell, tool, execution, cloud, workloads, interactive, bash, dash, curl, wget, ncat, netcat, socat, cloudprocessevents
 // ----------------------------------------------------------------------------
 CloudProcessEvents
 | where Timestamp >= ago(7d)
@@ -51,6 +53,8 @@ CloudProcessEvents
 // What it catches: Cloud processes running from temporary paths or using encoded, pipe-to-shell, or permission-change patterns.
 // MITRE ATT&CK: T1059, T1027, T1105
 // Tuning: Build systems and init containers may use temp paths; exclude approved workload identities.
+// Tags: cloud-workload, ai-agent, cloud-process, encoded, custom-detection, tier-2
+// Search terms: cloud, launches, temp, encoded, running, temporary, base64, decode, chmod, bash, curl, wget, cloudprocessevents
 // ----------------------------------------------------------------------------
 CloudProcessEvents
 | where Timestamp >= ago(7d)
@@ -66,6 +70,8 @@ CloudProcessEvents
 // What it catches: Long encoded hostnames, tunnel-friendly record types, or high-risk TLD lookups from cloud workloads.
 // MITRE ATT&CK: T1071.004, T1048.003
 // Tuning: Confirm approved DNS-over-HTTPS, service discovery, and TXT-based verification domains.
+// Tags: cloud-workload, ai-agent, cloud-dns, encoded, archive, tunnel, custom-detection, tier-2
+// Search terms: cloud, dns, record, long, encoded, hostnames, a-z0-9_-, onion, clouddnsevents
 // ----------------------------------------------------------------------------
 CloudDnsEvents
 | where Timestamp >= ago(7d)
@@ -82,6 +88,8 @@ CloudDnsEvents
 // What it catches: A cloud workload, container, or process generating many distinct DNS queries or NXDOMAIN responses in five minutes.
 // MITRE ATT&CK: T1071.004, T1008, T1568.002
 // Tuning: Raise thresholds for DNS forwarders, service meshes, and high-scale application pods.
+// Tags: cloud-workload, ai-agent, cloud-dns, hunting-only, tier-3
+// Search terms: cloud, dns, burst, algorithmically, generated, domains, nxdomain, clouddnsevents
 // ----------------------------------------------------------------------------
 CloudDnsEvents
 | where Timestamp >= ago(7d)
@@ -104,6 +112,8 @@ CloudDnsEvents
 // What it catches: Accounts or IPs performing many key vault operations related to secrets, keys, or certificates.
 // MITRE ATT&CK: T1555.006, T1552.001
 // Tuning: Set thresholds against normal application and automation key vault usage.
+// Tags: cloud-workload, ai-agent, key-vault, certificate, hunting-only, tier-3
+// Search terms: high-volume, key, vault, secret, certificate, access, cloudkeyvaultevents
 // ----------------------------------------------------------------------------
 CloudKeyVaultEvents
 | where Timestamp >= ago(7d)
@@ -121,6 +131,8 @@ CloudKeyVaultEvents
 // What it catches: Key vault requests returning client error status codes.
 // MITRE ATT&CK: T1555.006, T1078
 // Tuning: Confirm expected key vault permission errors from approved automation accounts.
+// Tags: cloud-workload, ai-agent, key-vault, certificate, custom-detection, tier-1
+// Search terms: failed, key, vault, authentication, authorization, returning, cloudkeyvaultevents
 // ----------------------------------------------------------------------------
 CloudKeyVaultEvents
 | where Timestamp >= ago(7d)
@@ -135,6 +147,8 @@ CloudKeyVaultEvents
 // What it catches: Policy enforcement events that denied a cloud or Kubernetes resource operation.
 // MITRE ATT&CK: T1610, T1562.001
 // Tuning: Review namespace and resource owners before escalating repeated denials.
+// Tags: cloud-workload, ai-agent, cloud-policy, response-action, custom-detection, tier-1
+// Search terms: cloud, policy, enforcement, denials, denied, kubernetes, deny, cloudpolicyenforcementevents
 // ----------------------------------------------------------------------------
 CloudPolicyEnforcementEvents
 | where Timestamp >= ago(7d)
@@ -149,6 +163,8 @@ CloudPolicyEnforcementEvents
 // What it catches: Resources or namespaces with repeated denied or audited policy enforcement activity in ten minutes.
 // MITRE ATT&CK: T1610, T1562.001, T1496
 // Tuning: Exclude admission controllers, deployment pipelines, and expected policy audit noise.
+// Tags: cloud-workload, ai-agent, cloud-policy, response-action, hunting-only, tier-3
+// Search terms: repeated, policy, denials, resource, reason, resources, deny, audit, cloudpolicyenforcementevents
 // ----------------------------------------------------------------------------
 CloudPolicyEnforcementEvents
 | where Timestamp >= ago(7d)
@@ -166,6 +182,8 @@ CloudPolicyEnforcementEvents
 // What it catches: Control-plane audit operations performed from a known anonymous proxy address.
 // MITRE ATT&CK: T1090, T1078
 // Tuning: Validate proxy classification against approved corporate egress ranges.
+// Tags: cloud-workload, ai-agent, cloud-audit, cloud-admin, tor-proxy, custom-detection, tier-2
+// Search terms: cloud, audit, anonymous, proxies, control-plane, operations, cloudauditevents
 // ----------------------------------------------------------------------------
 CloudAuditEvents
 | where Timestamp >= ago(7d)
@@ -180,6 +198,8 @@ CloudAuditEvents
 // What it catches: Many access, policy, audit, deletion, or permission operations from one IP in ten minutes.
 // MITRE ATT&CK: T1562.001, T1070.006, T1098
 // Tuning: Adjust thresholds for infrastructure-as-code and security automation source addresses.
+// Tags: cloud-workload, ai-agent, cloud-audit, cloud-admin, mass-delete, hunting-only, tier-3
+// Search terms: privileged, tampering, cloud, audit, operation, burst, policy, role, permission, identity, access, trail, delete, cloudauditevents
 // ----------------------------------------------------------------------------
 CloudAuditEvents
 | where Timestamp >= ago(7d)
@@ -204,6 +224,8 @@ CloudAuditEvents
 // What it catches: Behavior records joined to their involved entities for full behavior context.
 // MITRE ATT&CK: T1078, T1021
 // Tuning: Review behavior titles and entity roles; some behaviors are informational.
+// Tags: cloud-workload, ai-agent, behavior, attack-chain, hunting-only, tier-3
+// Search terms: behavior, entity, chain, correlation, records, joined, behavioraccountobjectid, behavioraccountupn, behavioractiontype, behaviorcategories, behaviordeviceid, behaviorentities, behaviorid, behaviorinfo
 // ----------------------------------------------------------------------------
 // BehaviorInfo supplies the title and time; BehaviorEntities supplies involved entities.
 BehaviorInfo
@@ -226,6 +248,8 @@ BehaviorInfo
 // What it catches: Alert process evidence matched to a process event on the same device and command line within one hour.
 // MITRE ATT&CK: T1204, T1059
 // Tuning: Add alert title and severity exclusions for known benign detection noise.
+// Tags: cloud-workload, ai-agent, alert-evidence, process-events, alert-pivot, attack-chain, hunting-only, tier-4
+// Search terms: evidence, correlated, raw, telemetry, matched, hour, alertaccount, alertattacktechniques, alertcommandline, alertevidence, alertfilename, alertid, alertremoteip, alertremoteurl
 // ----------------------------------------------------------------------------
 // Filter alert evidence to process entities that carry a file name.
 AlertEvidence
@@ -253,6 +277,8 @@ AlertEvidence
 // What it catches: Campaign records joined to email events for sender domains, IPs, subjects, and delivery outcomes.
 // MITRE ATT&CK: T1583.001, T1566
 // Tuning: Extend the lookback when campaigns span more than thirty days.
+// Tags: cloud-workload, ai-agent, campaign, email-events, hunting-only, tier-3
+// Search terms: campaign, attribution, sender, infrastructure, records, joined, campaignid, campaigninfo, campaignname, campaignrecipient, campaignsubtype, campaigntime, campaigntype, emaildirection
 // ----------------------------------------------------------------------------
 CampaignInfo
 | where Timestamp >= ago(30d)
@@ -281,6 +307,8 @@ CampaignInfo
 // What it catches: Internet-facing devices whose exposure level is medium or high.
 // MITRE ATT&CK: T1190, T1133
 // Tuning: Review ExposureLevel scoring and business role before escalating.
+// Tags: cloud-workload, ai-agent, device-inventory, exposure, hunting-only, tier-2
+// Search terms: internet-facing, exposure, whose, level, cloudplatforms, devicecategory, deviceinfo, devicesubtype, devicetype, exposurelevel
 // ----------------------------------------------------------------------------
 DeviceInfo
 | where Timestamp >= ago(7d)
@@ -296,6 +324,8 @@ DeviceInfo
 // What it catches: Applicable configuration checks that are not compliant on devices.
 // MITRE ATT&CK: T1562.001
 // Tuning: Scope to high-impact ConfigurationIds before enabling response actions.
+// Tags: cloud-workload, ai-agent, configuration-assessment, recon, custom-detection, tier-2
+// Search terms: applicable, noncompliant, security, configurations, configuration, checks, devicetvmsecureconfigurationassessment
 // ----------------------------------------------------------------------------
 DeviceTvmSecureConfigurationAssessment
 | where Timestamp >= ago(7d)
@@ -310,6 +340,8 @@ DeviceTvmSecureConfigurationAssessment
 // What it catches: Noncompliant device counts per configuration identifier over daily buckets with KB names.
 // MITRE ATT&CK: T1562.001
 // Tuning: The KB is a static reference table without a Timestamp column; the assessment table supplies the time filter.
+// Tags: cloud-workload, ai-agent, configuration-assessment, configuration-kb, recon, baseline, hunting-only, tier-3
+// Search terms: secure, configuration, noncompliance, trend, noncompliant, counts, devicetvmsecureconfigurationassessment, devicetvmsecureconfigurationassessmentkb
 // ----------------------------------------------------------------------------
 // The assessment table supplies Timestamp; the KB table is static reference data.
 DeviceTvmSecureConfigurationAssessment
@@ -338,6 +370,8 @@ DeviceTvmSecureConfigurationAssessment
 // What it catches: Hardware or firmware component versions present on two or fewer recently seen devices.
 // MITRE ATT&CK: T1542, T1014
 // Tuning: Hardware inventory has no Timestamp column; the recent-device subquery supplies the time filter.
+// Tags: cloud-workload, ai-agent, hardware-firmware, tvm-info, prevalence, hunting-only, tier-3
+// Search terms: hardware, firmware, components, seen, component, versions, devicetvmhardwarefirmware, devicetvminfogathering
 // ----------------------------------------------------------------------------
 // Recent device presence limits hardware inventory to hosts seen in the last seven days.
 DeviceTvmInfoGathering
@@ -357,6 +391,8 @@ DeviceTvmInfoGathering
 // What it catches: Certificates with weak signatures, small keys, or expiration within thirty days.
 // MITRE ATT&CK: T1553.004, T1606
 // Tuning: Certificate inventory has no Timestamp column; the recent-device subquery supplies the time filter.
+// Tags: cloud-workload, ai-agent, certificate-inventory, tvm-info, certificate, hunting-only, tier-3
+// Search terms: weak, expiring, certificates, seen, signatures, small, sha1, devicetvmcertificateinfo, devicetvminfogathering
 // ----------------------------------------------------------------------------
 // Recent device presence bounds certificate inventory queries that lack Timestamp.
 DeviceTvmInfoGathering
@@ -384,6 +420,8 @@ DeviceTvmInfoGathering
 // What it catches: Data security behavior records flagged as anomalous.
 // MITRE ATT&CK: T1041, T1567, T1052
 // Tuning: Review the policy, sensitivity label, and destination context before escalation.
+// Tags: cloud-workload, ai-agent, encoded, data-security, custom-detection, tier-2
+// Search terms: data, security, behaviors, behavior, records, flagged, behaviorid, datasecuritybehaviors, urldomaininfo
 // ----------------------------------------------------------------------------
 DataSecurityBehaviors
 | where Timestamp >= ago(7d)
@@ -398,6 +436,8 @@ DataSecurityBehaviors
 // What it catches: Data security events with risky AI usage categories, DLP matches, or sensitive info types.
 // MITRE ATT&CK: T1041, T1567, T1565
 // Tuning: Replace policy and sensitivity label names with organization values.
+// Tags: cloud-workload, ai-agent, data-security, encoded, custom-detection, tier-2
+// Search terms: risky, dlp, sensitive, content, data, security, datasecurityevents
 // ----------------------------------------------------------------------------
 DataSecurityEvents
 | where Timestamp >= ago(7d)
@@ -412,6 +452,8 @@ DataSecurityEvents
 // What it catches: Files in cloud storage or collaboration workloads with threat types, names, or detections.
 // MITRE ATT&CK: T1204.002, T1105
 // Tuning: Review the workload, owner, and last modifying account for each file.
+// Tags: cloud-workload, ai-agent, malicious-files, cloud-storage, custom-detection, tier-1
+// Search terms: malicious, identified, cloud, workloads, storage, collaboration, filemaliciouscontentinfo
 // ----------------------------------------------------------------------------
 FileMaliciousContentInfo
 | where Timestamp >= ago(7d)
@@ -432,6 +474,8 @@ FileMaliciousContentInfo
 // What it catches: Agent identity records whose lifecycle status is blocked, uninstalled, or deleted.
 // MITRE ATT&CK: T1078, T1556
 // Tuning: Review retained agent metadata, owners, and connected tools for stale or compromised identities.
+// Tags: cloud-workload, ai-agent, ai-agents, software-change, hunting-only, tier-2
+// Search terms: blocked, uninstalled, agent, identities, identity, records, deleted, agentsinfo, entraagentid, entrablueprintid
 // ----------------------------------------------------------------------------
 AgentsInfo
 | where Timestamp >= ago(7d)
@@ -446,6 +490,8 @@ AgentsInfo
 // What it catches: Agent identities shared with principals or configured with MCP servers or runtime endpoints.
 // MITRE ATT&CK: T1078, T1105, T1556
 // Tuning: Dynamic fields are rendered as JSON text; inspect the raw values per agent.
+// Tags: cloud-workload, ai-agent, ai-agents, hunting-only, tier-2
+// Search terms: agents, broad, sharing, mcp, servers, endpoints, agentsinfo, entraagentid, entrablueprintid
 // ----------------------------------------------------------------------------
 AgentsInfo
 | where Timestamp >= ago(7d)
@@ -467,6 +513,8 @@ AgentsInfo
 // What it catches: Internet-facing devices joined to exposure graph nodes and edges to show connected exposed resources.
 // MITRE ATT&CK: T1190, T1133, T1018
 // Tuning: Exposure graph tables are current-state snapshots without Timestamp; DeviceInfo supplies the time filter.
+// Tags: cloud-workload, ai-agent, device-inventory, exposure-edges, exposure-nodes, browser, exposure, timeline, hunting-only, tier-4
+// Search terms: exposure, graph, pivot, internet-facing, joined, nodes, deviceinfo, devicelastseen, exposuregraphedges, exposuregraphnodes, exposurelevel
 // ----------------------------------------------------------------------------
 // DeviceInfo is the only time-bounded source; exposure graph tables are snapshots.
 DeviceInfo

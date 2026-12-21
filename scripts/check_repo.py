@@ -32,7 +32,7 @@ REQUIRED_FILES = [
 
 SCAN_SUFFIXES = {".md", ".kql"}
 SKIP_DIRS = {".git", "__pycache__"}
-REFERENCE_DOCS = ("QUERY_INDEX.md", "MITRE_COVERAGE.md", "QUERY_PROGRESSION.md")
+REFERENCE_DOCS = ("QUERY_INDEX.md", "QUERY_TAGS.md", "MITRE_COVERAGE.md", "QUERY_PROGRESSION.md")
 MAX_DETAIL_LINES = 25
 
 LINK_RE = re.compile(r"!?\[[^\]]*\]\(([^)]+)\)")
@@ -214,6 +214,7 @@ def check_generated_docs(results: list) -> None:
         files = generate_docs.load_queries(ROOT)
         expected = {
             "docs/QUERY_INDEX.md": generate_docs.render_query_index(files),
+            "docs/QUERY_TAGS.md": generate_docs.render_query_tags(files),
             "docs/MITRE_COVERAGE.md": generate_docs.render_mitre_coverage(files),
             "docs/QUERY_PROGRESSION.md": generate_docs.render_query_progression(files),
             "kql/README.md": generate_docs.render_kql_readme(files),
@@ -232,7 +233,7 @@ def check_generated_docs(results: list) -> None:
     if stale:
         results.append(("FAIL", "Generated docs freshness", f"stale files: {', '.join(stale)}; run python scripts/generate_docs.py", []))
     else:
-        results.append(("PASS", "Generated docs freshness", "QUERY_INDEX.md, MITRE_COVERAGE.md, QUERY_PROGRESSION.md, and kql/README.md match generator output", []))
+        results.append(("PASS", "Generated docs freshness", "QUERY_INDEX.md, QUERY_TAGS.md, MITRE_COVERAGE.md, QUERY_PROGRESSION.md, and kql/README.md match generator output", []))
 
 
 def check_reference_docs(results: list) -> None:

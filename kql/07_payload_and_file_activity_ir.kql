@@ -32,6 +32,8 @@
 // What it catches: Writable staging directories receiving executable or script files.
 // MITRE ATT&CK: T1105, T1059, T1027
 // Tuning: Exclude approved installer and agent paths seen in your tenant.
+// Tags: payload-files, file-activity, file-events, html-smuggling, script, custom-detection, tier-1
+// Search terms: executable, script, drops, staging, directories, writable, filecreated, filemodified, temp, devicefileevents
 // ----------------------------------------------------------------------------
 DeviceFileEvents
 | where Timestamp >= ago(7d)
@@ -47,6 +49,8 @@ DeviceFileEvents
 // What it catches: Script or executable extensions written under common web server roots.
 // MITRE ATT&CK: T1505.003
 // Tuning: Add custom application web root paths used by your IIS, Apache, or Tomcat hosts.
+// Tags: payload-files, file-activity, file-events, script, web-shell, masquerading, custom-detection, tier-2
+// Search terms: web, shell, extensions, dropped, roots, script, filecreated, filemodified, filerenamed, aspx, ashx, asmx, aspq, devicefileevents
 // ----------------------------------------------------------------------------
 DeviceFileEvents
 | where Timestamp >= ago(7d)
@@ -62,6 +66,8 @@ DeviceFileEvents
 // What it catches: Archives, disk images, and shortcut files created in common staging locations.
 // MITRE ATT&CK: T1105, T1566, T1027
 // Tuning: Application updaters and backup tools can create these files; baseline known paths.
+// Tags: payload-files, file-activity, file-events, download, archive, custom-detection, tier-1
+// Search terms: archive, disk, image, shortcut, drops, user-writable, filecreated, vhdx, vmdk, temp, devicefileevents
 // ----------------------------------------------------------------------------
 DeviceFileEvents
 | where Timestamp >= ago(7d)
@@ -77,6 +83,8 @@ DeviceFileEvents
 // What it catches: File events that record an origin URL or origin IP for the downloaded file.
 // MITRE ATT&CK: T1105, T1566
 // Tuning: Browser downloads dominate this result set; filter by extension or path when triaging.
+// Tags: payload-files, file-activity, file-events, download, custom-detection, tier-2
+// Search terms: downloaded, internet, origin, metadata, record, url, filecreated, filemodified, devicefileevents
 // ----------------------------------------------------------------------------
 DeviceFileEvents
 | where Timestamp >= ago(7d)
@@ -91,6 +99,8 @@ DeviceFileEvents
 // What it catches: Executable or script file names that changed from a previous name.
 // MITRE ATT&CK: T1036.003
 // Tuning: Software installers commonly rename binaries during updates; exclude signed installers.
+// Tags: payload-files, file-activity, file-events, html-smuggling, script, masquerading, custom-detection, tier-2
+// Search terms: executables, renamed, creation, executable, script, changed, filerenamed, devicefileevents
 // ----------------------------------------------------------------------------
 DeviceFileEvents
 | where Timestamp >= ago(7d)
@@ -106,6 +116,8 @@ DeviceFileEvents
 // What it catches: Command lines that pull content from the network with common built-in tools.
 // MITRE ATT&CK: T1105, T1059.001
 // Tuning: Administrative scripts may use these commands; review the URL and parent process.
+// Tags: payload-files, file-activity, process-events, powershell, lolbin, download, bits-job, custom-detection, tier-2
+// Search terms: powershell, bitsadmin, certutil, download, pull, content, powershell.exe, pwsh.exe, bitsadmin.exe, certutil.exe, curl.exe, wget.exe, downloadfile
 // ----------------------------------------------------------------------------
 DeviceProcessEvents
 | where Timestamp >= ago(7d)
@@ -126,6 +138,8 @@ DeviceProcessEvents
 // What it catches: DLL files written under Temp, AppData, ProgramData, Public, or PerfLogs.
 // MITRE ATT&CK: T1574.001, T1105
 // Tuning: Some applications extract DLLs to AppData; baseline signed vendor subfolders.
+// Tags: payload-files, file-activity, file-events, custom-detection, tier-2
+// Search terms: dll, writes, user-writable, directories, written, temp, filecreated, filemodified, devicefileevents
 // ----------------------------------------------------------------------------
 DeviceFileEvents
 | where Timestamp >= ago(7d)
@@ -141,6 +155,8 @@ DeviceFileEvents
 // What it catches: Executables, scripts, and shortcuts written to Startup folders or profile roots.
 // MITRE ATT&CK: T1547.001, T1037
 // Tuning: Exclude approved logon scripts and managed shortcut deployment paths.
+// Tags: payload-files, file-activity, file-events, html-smuggling, script, startup-folder, custom-detection, tier-2
+// Search terms: startup, folder, profile, drops, executables, scripts, filecreated, filemodified, menu, programs, devicefileevents
 // ----------------------------------------------------------------------------
 DeviceFileEvents
 | where Timestamp >= ago(7d)
@@ -156,6 +172,8 @@ DeviceFileEvents
 // What it catches: Office or browser processes writing executable or script files to writable paths.
 // MITRE ATT&CK: T1204.002, T1105
 // Tuning: Browser self-updaters may drop binaries; confirm the process path and signer.
+// Tags: payload-files, file-activity, file-events, html-smuggling, office, browser, script, download, custom-detection, tier-2
+// Search terms: office, browser, drops, staging, directories, writing, filecreated, filemodified, winword.exe, excel.exe, powerpnt.exe, outlook.exe, msedge.exe, devicefileevents
 // ----------------------------------------------------------------------------
 DeviceFileEvents
 | where Timestamp >= ago(7d)
@@ -178,6 +196,8 @@ DeviceFileEvents
 // What it catches: An executable file creation and a later process launch sharing device, name, and hash.
 // MITRE ATT&CK: T1204.002, T1059
 // Tuning: Limit the lookback or raise the time window after reviewing normal installer behavior.
+// Tags: payload-files, file-activity, file-events, process-events, html-smuggling, attack-chain, hunting-only, tier-3
+// Search terms: dropped, executable, followed, execution, creation, later, filecreated, devicefileevents, deviceprocessevents
 // ----------------------------------------------------------------------------
 // Anchor both stages to the same lookback so drop and launch timestamps are comparable.
 DeviceFileEvents
@@ -203,6 +223,8 @@ DeviceFileEvents
 // What it catches: A file with internet origin metadata that is later launched as a process.
 // MITRE ATT&CK: T1105, T1204.002
 // Tuning: Browser update executables can match; inspect the origin URL and signer.
+// Tags: payload-files, file-activity, file-events, process-events, download, attack-chain, hunting-only, tier-3
+// Search terms: internet-origin, download, followed, execution, internet, origin, devicefileevents, deviceprocessevents
 // ----------------------------------------------------------------------------
 // Identify files with internet-origin metadata before looking for later execution.
 DeviceFileEvents
@@ -233,6 +255,8 @@ DeviceFileEvents
 // What it catches: Executable drops whose file name and folder appear on two or fewer devices.
 // MITRE ATT&CK: T1105, T1036
 // Tuning: Lower the prevalence threshold for large fleets; exclude standard OS directories.
+// Tags: payload-files, file-activity, file-events, html-smuggling, prevalence, hunting-only, tier-3
+// Search terms: executable, drops, whose, folder, appear, fewer, filecreated, filemodified, devicefileevents
 // ----------------------------------------------------------------------------
 DeviceFileEvents
 | where Timestamp >= ago(7d)
@@ -250,6 +274,8 @@ DeviceFileEvents
 // What it catches: Files using a document or archive extension followed by an executable or script extension.
 // MITRE ATT&CK: T1036.007
 // Tuning: Review user-created files before escalating; double extensions are uncommon in managed fleets.
+// Tags: payload-files, file-activity, file-events, html-smuggling, script, masquerading, archive, attack-chain, custom-detection, tier-2
+// Search terms: double-extension, disguised, document, archive, extension, followed, filecreated, filemodified, filerenamed, docx, xlsx, pptx, devicefileevents
 // ----------------------------------------------------------------------------
 DeviceFileEvents
 | where Timestamp >= ago(7d)
@@ -264,6 +290,8 @@ DeviceFileEvents
 // What it catches: Executable or script files created under PerfLogs or ProgramData.
 // MITRE ATT&CK: T1059, T1074.001
 // Tuning: Many legitimate services stage binaries in ProgramData; baseline vendor subfolders.
+// Tags: payload-files, file-activity, file-events, html-smuggling, script, custom-detection, tier-2
+// Search terms: script, executable, drops, perflogs, programdata, created, filecreated, filemodified, devicefileevents
 // ----------------------------------------------------------------------------
 DeviceFileEvents
 | where Timestamp >= ago(7d)
@@ -279,6 +307,8 @@ DeviceFileEvents
 // What it catches: An executable and an archive created in the same folder within fifteen minutes.
 // MITRE ATT&CK: T1074.001, T1105
 // Tuning: Confirm whether software installers or backup agents create paired files in your fleet.
+// Tags: payload-files, file-activity, file-events, html-smuggling, archive, hunting-only, tier-4
+// Search terms: sibling, executable, archive, drop, created, folder, filecreated, vhdx, devicefileevents
 // ----------------------------------------------------------------------------
 // Gather recent file creations; the executable and archive branches filter the same base inline.
 DeviceFileEvents

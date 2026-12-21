@@ -32,6 +32,8 @@ META_RE = {
     "catches": re.compile(r"^// What it catches:\s*(.+?)\s*$"),
     "mitre": re.compile(r"^// MITRE ATT&CK:\s*(.+?)\s*$"),
     "tuning": re.compile(r"^// Tuning:\s*(.+?)\s*$"),
+    "tags": re.compile(r"^// Tags:\s*(.+?)\s*$"),
+    "search_terms": re.compile(r"^// Search terms:\s*(.+?)\s*$"),
 }
 TABLE_PREFIX_RE = re.compile(
     r"\b(Device[A-Za-z0-9]+|Email[A-Za-z0-9]+|Identity[A-Za-z0-9]+|Cloud[A-Za-z0-9]+|"
@@ -83,6 +85,8 @@ class Query:
     catches: str = ""
     mitre: str = ""
     tuning: str = ""
+    tags: str = ""
+    search_terms: str = ""
     section: str = ""
     inline_comments: int = 0
     text: str = ""
@@ -182,6 +186,12 @@ def parse_file(path: Path, schema: dict[str, set[str]]) -> tuple[list[Query], li
             c = META_RE["tuning"].match(line)
             if c:
                 q.tuning = c.group(1).strip()
+            c = META_RE["tags"].match(line)
+            if c:
+                q.tags = c.group(1).strip()
+            c = META_RE["search_terms"].match(line)
+            if c:
+                q.search_terms = c.group(1).strip()
 
         if q.tier not in (1, 2, 3, 4):
             q.issues.append(Issue(path.name, q.query_id, "ERROR", "TIER", "Tier must be 1, 2, 3, or 4"))
@@ -193,6 +203,27 @@ def parse_file(path: Path, schema: dict[str, set[str]]) -> tuple[list[Query], li
             q.issues.append(Issue(path.name, q.query_id, "ERROR", "MITRE", "Missing 'MITRE ATT&CK' line"))
         if not q.tuning:
             q.issues.append(Issue(path.name, q.query_id, "ERROR", "TUNING", "Missing 'Tuning' line"))
+        if not q.tags:
+            q.issues.append(Issue(path.name, q.query_id, "ERROR", "TAGS", "Missing 'Tags' line"))
+        else:
+            tag_items = [item.strip() for item in q.tags.split(",") if item.strip()]
+            if len(tag_items) < 2:
+                q.issues.append(Issue(path.name, q.query_id, "ERROR", "TAGS_COUNT", "Tags must contain at least two comma-separated tags"))
+            invalid_tags = [item for item in tag_items if not re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*", item)]
+            if invalid_tags:
+                q.issues.append(Issue(path.name, q.query_id, "ERROR", "TAGS_FORMAT", f"Tags must be lowercase hyphenated terms: {', '.join(invalid_tags[:5])}"))
+            if len(tag_items) != len(set(tag_items)):
+                q.issues.append(Issue(path.name, q.query_id, "ERROR", "TAGS_DUPLICATE", "Tags contain duplicate values"))
+        if not q.search_terms:
+            q.issues.append(Issue(path.name, q.query_id, "ERROR", "SEARCH_TERMS", "Missing 'Search terms' line"))
+        else:
+            term_items = [item.strip() for item in q.search_terms.split(",") if item.strip()]
+            if len(term_items) < 4:
+                q.issues.append(Issue(path.name, q.query_id, "ERROR", "SEARCH_TERMS_COUNT", "Search terms must contain at least four comma-separated terms"))
+            if any(len(item) > 60 for item in term_items):
+                q.issues.append(Issue(path.name, q.query_id, "ERROR", "SEARCH_TERMS_LENGTH", "Each search term must be 60 characters or fewer"))
+            if len(term_items) != len(set(item.lower() for item in term_items)):
+                q.issues.append(Issue(path.name, q.query_id, "ERROR", "SEARCH_TERMS_DUPLICATE", "Search terms contain duplicate values"))
 
         # Query text is code lines after metadata, excluding comments and blank lines.
         code_lines = []

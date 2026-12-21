@@ -2,7 +2,7 @@
 
 Research date: 2026-12-21. Scope: Microsoft Defender XDR Advanced Hunting tables in `schema/xdr_tables.json`.
 
-This is the master scenario list used for the full coverage pass. It is organized by incident-response phase and by cross-cutting XDR domains. Each row names the scenario, the telemetry that can prove or disprove it, and the current query coverage. Representative Query IDs are shown; use `docs/QUERY_INDEX.md` for every query.
+This is the master scenario list used for the full coverage pass. It is organized by incident-response phase and by cross-cutting XDR domains. Each row names the scenario, the telemetry that can prove or disprove it, and the current query coverage. Representative Query IDs are shown; use `docs/QUERY_INDEX.md` for every query. Every query cited here carries `// Tags:` and `// Search terms:` metadata; use `docs/QUERY_TAGS.md` for the searchable tag vocabulary and per-query search terms.
 
 ## Status Legend
 

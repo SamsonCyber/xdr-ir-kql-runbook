@@ -34,6 +34,8 @@
 // What it catches: The most recent adapter, address, gateway, DNS, DHCP, and onboarding row for each device adapter.
 // MITRE ATT&CK: N/A (triage)
 // Tuning: arg_max keeps one row per adapter; extend the lookback for devices that check in less than weekly.
+// Tags: network-infrastructure, certificates, network-info, network-adapter, tunnel, hunting-only, tier-1
+// Search terms: latest, adapter, inventory, gateway, dns, dhcp, devicenetworkinfo
 // ----------------------------------------------------------------------------
 DeviceNetworkInfo
 | where Timestamp >= ago(7d)
@@ -48,6 +50,8 @@ DeviceNetworkInfo
 // What it catches: Devices reporting three or more adapters and devices with tunnel adapters in the same snapshot.
 // MITRE ATT&CK: T1016, T1572
 // Tuning: Virtual switches, VPN clients, Hyper-V, WSL, and container adapters raise counts; baseline expected adapter sets by device role.
+// Tags: network-infrastructure, certificates, network-info, network-adapter, tunnel, hunting-only, tier-2
+// Search terms: tunnel, adapters, reporting, snapshot, devicenetworkinfo, network infrastructure, certificates, network info
 // ----------------------------------------------------------------------------
 DeviceNetworkInfo
 | where Timestamp >= ago(7d)
@@ -63,6 +67,8 @@ DeviceNetworkInfo
 // What it catches: Network adapter rows with a populated tunnel type such as VPN, Teredo, ISATAP, or SSH.
 // MITRE ATT&CK: T1572, T1090
 // Tuning: Baseline approved VPN, DirectAccess, Teredo, ISATAP, and Always On VPN adapter types; confirm owner and purpose for new tunnel types.
+// Tags: network-infrastructure, certificates, network-info, ssh, network-adapter, tunnel, custom-detection, tier-2
+// Search terms: tunnel, vpn, adapters, adapter, rows, populated, devicenetworkinfo
 // ----------------------------------------------------------------------------
 DeviceNetworkInfo
 | where Timestamp >= ago(7d) and isnotempty(TunnelType)
@@ -82,6 +88,8 @@ DeviceNetworkInfo
 // What it catches: Adapters using public or loopback DNS resolvers, zero gateways, or link-local gateways.
 // MITRE ATT&CK: T1071.004, T1016
 // Tuning: Remote workers, guest networks, and local resolvers may use public or loopback DNS; confirm against approved network profiles.
+// Tags: network-infrastructure, certificates, network-info, network-adapter, tunnel, custom-detection, tier-2
+// Search terms: dns, resolver, gateway, configuration, adapters, loopback, devicenetworkinfo
 // ----------------------------------------------------------------------------
 DeviceNetworkInfo
 | where Timestamp >= ago(7d)
@@ -96,6 +104,8 @@ DeviceNetworkInfo
 // What it catches: Adapters with a DHCP server address or devices whose onboarding status is not Onboarded.
 // MITRE ATT&CK: T1016, T1082
 // Tuning: DHCP is expected on most workstations; focus on unexpected DHCP servers, suffix changes, or devices that should be onboarded.
+// Tags: network-infrastructure, certificates, network-info, network-adapter, custom-detection, tier-2
+// Search terms: dhcp-assigned, adapters, non-onboarded, dhcp, server, whose, onboarded, devicenetworkinfo
 // ----------------------------------------------------------------------------
 DeviceNetworkInfo
 | where Timestamp >= ago(7d)
@@ -110,6 +120,8 @@ DeviceNetworkInfo
 // What it catches: File certificate records where the file is not signed.
 // MITRE ATT&CK: T1553.002
 // Tuning: Unsigned binaries are common in scripts and portable tools; prioritize files in user-writable paths or with network origin when pivoting.
+// Tags: network-infrastructure, certificates, file-certificates, certificate, custom-detection, tier-1
+// Search terms: unsigned, observed, endpoints, certificate, records, signed, devicefilecertificateinfo
 // ----------------------------------------------------------------------------
 DeviceFileCertificateInfo
 | where Timestamp >= ago(7d)
@@ -124,6 +136,8 @@ DeviceFileCertificateInfo
 // What it catches: Signed file records that are untrusted or chain to a non-Microsoft root.
 // MITRE ATT&CK: T1553.002
 // Tuning: Third-party software uses non-Microsoft roots; prioritize untrusted signatures, expired chains, or signers absent from the approved vendor list.
+// Tags: network-infrastructure, certificates, file-certificates, certificate, attack-chain, custom-detection, tier-2
+// Search terms: untrusted, non-microsoft-root, certificate, signatures, signed, records, devicefilecertificateinfo
 // ----------------------------------------------------------------------------
 DeviceFileCertificateInfo
 | where Timestamp >= ago(7d)
@@ -144,6 +158,8 @@ DeviceFileCertificateInfo
 // What it catches: File certificate records that have already expired or expire within the next 30 days.
 // MITRE ATT&CK: T1553.002
 // Tuning: Expired certificates are common on older signed binaries; review expiring certificates on active or recently written files first.
+// Tags: network-infrastructure, certificates, file-certificates, certificate, custom-detection, tier-2
+// Search terms: expired, expiring, certificates, certificate, records, already, devicefilecertificateinfo
 // ----------------------------------------------------------------------------
 DeviceFileCertificateInfo
 | where Timestamp >= ago(7d)
@@ -158,6 +174,8 @@ DeviceFileCertificateInfo
 // What it catches: Signer and issuer hashes observed on two or fewer devices in the last 30 days.
 // MITRE ATT&CK: T1553.002
 // Tuning: Rare signer hashes are candidates for review; exclude approved internal code signing and test certificates after validation.
+// Tags: network-infrastructure, certificates, file-certificates, certificate, prevalence, hunting-only, tier-3
+// Search terms: issuer, signer, fleet, hashes, observed, fewer, devicefilecertificateinfo
 // ----------------------------------------------------------------------------
 DeviceFileCertificateInfo
 | where Timestamp >= ago(30d)
@@ -175,6 +193,8 @@ DeviceFileCertificateInfo
 // What it catches: Signed files with missing signer, issuer, signature type, serial number, or hash metadata.
 // MITRE ATT&CK: T1553.002
 // Tuning: Missing signer or issuer metadata can reflect catalog signatures or parsing gaps; confirm the file hash and signature source before escalating.
+// Tags: network-infrastructure, certificates, file-certificates, certificate, custom-detection, tier-3
+// Search terms: incomplete, certificate, signature, metadata, signed, missing, devicefilecertificateinfo
 // ----------------------------------------------------------------------------
 DeviceFileCertificateInfo
 | where Timestamp >= ago(30d)

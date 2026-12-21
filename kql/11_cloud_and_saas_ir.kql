@@ -31,6 +31,8 @@
 // What it catches: OAuth applications with a high risk score, high privilege, or tenant-wide admin consent.
 // MITRE ATT&CK: T1550.001, T1098
 // Tuning: OAuthAppInfo is an inventory snapshot, not a per-event detection; confirm RiskScore and PrivilegeLevel against the tenant app inventory.
+// Tags: cloud-saas, cloud-apps, oauth-apps, oauth, hunting-only, tier-2
+// Search terms: risky, oauth, apps, privilege, admin, consent, critical, oauthappid, oauthappinfo
 // ----------------------------------------------------------------------------
 OAuthAppInfo
 | where Timestamp >= ago(30d)
@@ -44,6 +46,8 @@ OAuthAppInfo
 // What it catches: OAuth apps added or changed in the last 30 days with their privilege and consent details.
 // MITRE ATT&CK: T1550.001, T1098
 // Tuning: OAuthAppInfo is an inventory snapshot, not a per-event detection; exclude approved application onboarding pipelines after review.
+// Tags: cloud-saas, cloud-apps, oauth-apps, oauth, hunting-only, tier-2
+// Search terms: newly, added, modified, oauth, applications, apps, oauthappid, oauthappinfo
 // ----------------------------------------------------------------------------
 OAuthAppInfo
 | where Timestamp >= ago(30d)
@@ -57,6 +61,8 @@ OAuthAppInfo
 // What it catches: Cloud app audit events that add members or assign roles.
 // MITRE ATT&CK: T1098, T1078.004
 // Tuning: Kept Hunting-Only until a 30-day tenant ActionType probe verifies CloudAppEvents role and member action names; replace contains with pinned in~ values.
+// Tags: cloud-saas, cloud-apps, cloud-app-events, pim, cloud-admin, hunting-only, tier-2
+// Search terms: cloud, admin, role, assignments, app, audit, member, assign, cloudappevents
 // ----------------------------------------------------------------------------
 CloudAppEvents
 | where Timestamp >= ago(7d)
@@ -70,6 +76,8 @@ CloudAppEvents
 // What it catches: Cloud audit events that change MFA, security info, or authentication methods.
 // MITRE ATT&CK: T1098.005, T1556
 // Tuning: Kept Hunting-Only until a 30-day tenant ActionType probe verifies CloudAppEvents MFA and authentication method action names; replace contains with pinned in~ values.
+// Tags: cloud-saas, cloud-apps, cloud-app-events, mfa, cloud-admin, hunting-only, tier-2
+// Search terms: mfa, authentication, method, cloud, apps, audit, security, info, cloudappevents
 // ----------------------------------------------------------------------------
 CloudAppEvents
 | where Timestamp >= ago(30d)
@@ -83,6 +91,8 @@ CloudAppEvents
 // What it catches: Accounts accessing or downloading many distinct cloud objects from one source.
 // MITRE ATT&CK: T1530, T1567
 // Tuning: Kept Hunting-Only until a 30-day tenant ActionType probe verifies CloudAppEvents download and access action names; replace contains with pinned in~ values and raise thresholds for approved backup or migration accounts.
+// Tags: cloud-saas, cloud-apps, cloud-app-events, download, hunting-only, tier-2
+// Search terms: mass, cloud, downloads, access, accessing, downloading, download, read, cloudappevents
 // ----------------------------------------------------------------------------
 CloudAppEvents
 | where Timestamp >= ago(7d)
@@ -97,6 +107,8 @@ CloudAppEvents
 // What it catches: Cloud app activity from an anonymous proxy or a proxy-related IP category.
 // MITRE ATT&CK: T1090, T1078
 // Tuning: Kept Hunting-Only until a 30-day tenant IPCategory probe verifies values; replace has_any with pinned in~ values and add corporate VPN and scanner egress categories to exclusions.
+// Tags: cloud-saas, cloud-apps, cloud-app-events, tor-proxy, c2, hunting-only, tier-2
+// Search terms: anonymous, proxy, cloud, egress, app, proxy-related, anonymizer, cloudappevents
 // ----------------------------------------------------------------------------
 CloudAppEvents
 | where Timestamp >= ago(7d)
@@ -116,6 +128,8 @@ CloudAppEvents
 // What it catches: Cloud app events from countries used by three or fewer accounts in the last 30 days.
 // MITRE ATT&CK: T1078, T1133
 // Tuning: Set the tenant user threshold after reviewing known partner and travel countries.
+// Tags: cloud-saas, cloud-apps, cloud-app-events, prevalence, hunting-only, tier-3
+// Search terms: cloud, app, access, countries, tenant, fewer, cloudappevents
 // ----------------------------------------------------------------------------
 CloudAppEvents
 | where Timestamp >= ago(30d)
@@ -139,6 +153,8 @@ CloudAppEvents
 // What it catches: Low-volume user agent and application pairs compared with the tenant baseline.
 // MITRE ATT&CK: T1078, T1550.001
 // Tuning: Adjust the tenant pair threshold and exclude automation user agents.
+// Tags: cloud-saas, cloud-apps, cloud-app-events, baseline, hunting-only, tier-3
+// Search terms: agent, application, pair, low-volume, pairs, compared, cloudappevents
 // ----------------------------------------------------------------------------
 CloudAppEvents
 | where Timestamp >= ago(7d)
@@ -161,6 +177,8 @@ CloudAppEvents
 // What it catches: Accounts active in multiple countries or cities within the same hour.
 // MITRE ATT&CK: T1078, T1550.001
 // Tuning: VPN and mobile handoffs can trigger this; add trusted egress ranges to review.
+// Tags: cloud-saas, cloud-apps, cloud-app-events, signin, custom-detection, tier-2
+// Search terms: impossible, travel, cloud, applications, active, countries, cloudappevents
 // ----------------------------------------------------------------------------
 CloudAppEvents
 | where Timestamp >= ago(7d)
@@ -175,6 +193,8 @@ CloudAppEvents
 // What it catches: Cloud app actions against SharePoint Online, OneDrive, and Exchange Online.
 // MITRE ATT&CK: T1213, T1530
 // Tuning: Focus on download, delete, and share actions after reviewing normal collaboration volume.
+// Tags: cloud-saas, cloud-apps, cloud-app-events, cloud-storage, custom-detection, tier-2
+// Search terms: sharepoint, onedrive, exchange, web, operations, cloud, online, business, microsoft, cloudappevents
 // ----------------------------------------------------------------------------
 CloudAppEvents
 | where Timestamp >= ago(7d)
@@ -188,6 +208,8 @@ CloudAppEvents
 // What it catches: Failed or permission, role, OAuth, and application related Graph API requests.
 // MITRE ATT&CK: T1087.004, T1098
 // Tuning: Exclude known automation applications after validating their request patterns.
+// Tags: cloud-saas, cloud-apps, oauth, graph-api, custom-detection, tier-2
+// Search terms: graph, api, audit, anomalies, failed, permission, role, oauth, application, graphapiauditevents
 // ----------------------------------------------------------------------------
 GraphAPIAuditEvents
 | where Timestamp >= ago(7d)
@@ -201,6 +223,8 @@ GraphAPIAuditEvents
 // What it catches: Cloud audit operations touching policy, audit settings, or deletions.
 // MITRE ATT&CK: T1562.008, T1098
 // Tuning: Kept Hunting-Only until a 30-day tenant ActionType and OperationName probe verifies values; replace contains with pinned in~ values and baseline approved policy changes.
+// Tags: cloud-saas, cloud-apps, cloud-audit, cloud-admin, cloud-policy, mass-delete, hunting-only, tier-2
+// Search terms: cloud, policy, audit, tampering, operations, touching, delete, cloudauditevents
 // ----------------------------------------------------------------------------
 CloudAuditEvents
 | where Timestamp >= ago(30d)
@@ -214,6 +238,8 @@ CloudAuditEvents
 // What it catches: Failed, delete, purge, recover, or configuration key vault operations.
 // MITRE ATT&CK: T1552.001, T1555
 // Tuning: Kept Hunting-Only until a 30-day tenant ActivityName probe verifies values; replace contains with pinned in~ values and review expected key rotation and secret management activity.
+// Tags: cloud-saas, cloud-apps, key-vault, certificate, mass-delete, hunting-only, tier-2
+// Search terms: cloud, key, vault, access, anomalies, failed, delete, purge, recover, update, cloudkeyvaultevents
 // ----------------------------------------------------------------------------
 CloudKeyVaultEvents
 | where Timestamp >= ago(7d)
@@ -227,6 +253,8 @@ CloudKeyVaultEvents
 // What it catches: Storage accounts with anonymous successful operations, high read volume, or many failures.
 // MITRE ATT&CK: T1530, T1567
 // Tuning: Raise read thresholds for backup and analytics subscriptions after review.
+// Tags: cloud-saas, cloud-apps, cloud-storage, cloud-workload, custom-detection, tier-2
+// Search terms: cloud, storage, mass, reads, anonymous, access, cloudstorageaggregatedevents
 // ----------------------------------------------------------------------------
 CloudStorageAggregatedEvents
 | where Timestamp >= ago(7d)
@@ -240,6 +268,8 @@ CloudStorageAggregatedEvents
 // What it catches: Low-volume cloud actions by a user and application that merit review.
 // MITRE ATT&CK: T1078, T1098
 // Tuning: Increase the event threshold for tenants with high SaaS activity.
+// Tags: cloud-saas, cloud-apps, cloud-app-events, prevalence, custom-detection, tier-2
+// Search terms: cloud, action, low-volume, application, merit, cloudappevents
 // ----------------------------------------------------------------------------
 CloudAppEvents
 | where Timestamp >= ago(30d)
@@ -259,6 +289,8 @@ CloudAppEvents
 // What it catches: Cloud app actions by an account within one hour of an alert that names a device.
 // MITRE ATT&CK: T1078, T1550
 // Tuning: Confirm alert title and device evidence quality; tune the correlation window.
+// Tags: cloud-saas, cloud-apps, alert-evidence, cloud-app-events, oauth, alert-pivot, attack-chain, hunting-only, tier-4
+// Search terms: cloud, correlated, endpoint, evidence, app, hour, alertaccount, alertevidence, alertip, alertid, alerttime, cloudaccount, cloudaction, cloudapp
 // ----------------------------------------------------------------------------
 CloudAppEvents
 | where Timestamp >= ago(7d)
@@ -284,6 +316,8 @@ CloudAppEvents
 // What it catches: Administrative cloud app operations recorded in the last 24 hours.
 // MITRE ATT&CK: T1078.004, T1098
 // Tuning: Review high-volume tenant administrators and known automation accounts.
+// Tags: cloud-saas, cloud-apps, cloud-app-events, cloud-admin, custom-detection, tier-1
+// Search terms: cloud, admin, operations, administrative, app, recorded, cloudappevents
 // ----------------------------------------------------------------------------
 CloudAppEvents
 | where Timestamp >= ago(1d)

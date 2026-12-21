@@ -34,6 +34,8 @@
 // What it catches: Accounts and source IPs with a high volume of failed interactive sign-ins.
 // MITRE ATT&CK: T1110.003, T1078
 // Tuning: Raise the failure threshold for tenants with shared egress IPs or service accounts.
+// Tags: identity-access, entra-id, signin, entra-signin, password-spray, custom-detection, tier-1
+// Search terms: failed, sign-in, spikes, application, ips, volume, aadsignineventsbeta
 // ----------------------------------------------------------------------------
 AADSignInEventsBeta
 | where Timestamp >= ago(7d)
@@ -48,6 +50,8 @@ AADSignInEventsBeta
 // What it catches: Source IPs failing sign-ins against many distinct accounts in a short window.
 // MITRE ATT&CK: T1110.003, T1110.001
 // Tuning: Adjust the account and failure thresholds for tenant size and shared NAT ranges.
+// Tags: identity-access, entra-id, signin, entra-signin, password-spray, custom-detection, tier-2
+// Search terms: password, spray, many, few, ips, failing, aadsignineventsbeta
 // ----------------------------------------------------------------------------
 AADSignInEventsBeta
 | where Timestamp >= ago(7d)
@@ -62,6 +66,8 @@ AADSignInEventsBeta
 // What it catches: A source IP that fails several times for an account and then succeeds within one hour.
 // MITRE ATT&CK: T1110.003, T1078
 // Tuning: Review legitimate password-reset and travel patterns before escalating.
+// Tags: identity-access, entra-id, signin, entra-signin, attack-chain, hunting-only, tier-3
+// Search terms: successful, sign-in, repeated, failures, fails, several, aadsignineventsbeta
 // ----------------------------------------------------------------------------
 AADSignInEventsBeta
 | where Timestamp >= ago(7d)
@@ -88,6 +94,8 @@ AADSignInEventsBeta
 // What it catches: Accounts with successful sign-ins from multiple countries in the same hour bucket.
 // MITRE ATT&CK: T1078, T1556
 // Tuning: VPN and mobile carrier egress can create multi-country clusters; exclude known ranges.
+// Tags: identity-access, entra-id, signin, entra-signin, custom-detection, tier-2
+// Search terms: impossible, travel, multi-country, sign-ins, hour, successful, aadsignineventsbeta
 // ----------------------------------------------------------------------------
 AADSignInEventsBeta
 | where Timestamp >= ago(7d)
@@ -102,6 +110,8 @@ AADSignInEventsBeta
 // What it catches: Detailed sign-in events from countries used by very few accounts in the last 30 days.
 // MITRE ATT&CK: T1078, T1133
 // Tuning: Set the tenant user threshold after reviewing normal travel and partner countries.
+// Tags: identity-access, entra-id, signin, entra-signin, prevalence, hunting-only, tier-3
+// Search terms: sign-ins, countries, tenant, detailed, sign-in, very, aadsignineventsbeta
 // ----------------------------------------------------------------------------
 AADSignInEventsBeta
 | where Timestamp >= ago(30d)
@@ -132,6 +142,8 @@ AADSignInEventsBeta
 // What it catches: Sign-ins using legacy client protocols or single-factor authentication without a modern client.
 // MITRE ATT&CK: T1110, T1078
 // Tuning: Confirm the ClientAppUsed inventory in your tenant; some line-of-business apps use legacy flows.
+// Tags: identity-access, entra-id, signin, entra-signin, browser, custom-detection, tier-2
+// Search terms: legacy, authentication, single-factor, client, sign-ins, protocols, clients, imap, smtp, authenticated, singlefactorauthentication, browser, mobile, aadsignineventsbeta
 // ----------------------------------------------------------------------------
 AADSignInEventsBeta
 | where Timestamp >= ago(7d)
@@ -145,6 +157,8 @@ AADSignInEventsBeta
 // What it catches: Accounts receiving repeated denied or timed-out MFA prompts from the same source IP.
 // MITRE ATT&CK: T1621, T1110
 // Tuning: ErrorCode 500121 is the common MFA denied code; validate in your tenant.
+// Tags: identity-access, entra-id, signin, entra-signin, mfa, custom-detection, tier-2
+// Search terms: mfa, fatigue, denied, prompts, receiving, repeated, timed, aadsignineventsbeta
 // ----------------------------------------------------------------------------
 AADSignInEventsBeta
 | where Timestamp >= ago(7d)
@@ -159,6 +173,8 @@ AADSignInEventsBeta
 // What it catches: Cloud app audit events that change MFA or authentication method settings.
 // MITRE ATT&CK: T1098.005, T1556
 // Tuning: Kept Hunting-Only until a 30-day tenant ActionType probe verifies exact CloudAppEvents action names; replace contains with pinned in~ values.
+// Tags: identity-access, entra-id, signin, cloud-app-events, mfa, hunting-only, tier-2
+// Search terms: mfa, registration, authentication, method, cloud, app, security, info, cloudappevents
 // ----------------------------------------------------------------------------
 CloudAppEvents
 | where Timestamp >= ago(30d)
@@ -172,6 +188,8 @@ CloudAppEvents
 // What it catches: A single session ID observed from multiple IP addresses within the same hour.
 // MITRE ATT&CK: T1550.001, T1078
 // Tuning: Some proxies and mobile handoffs change IP; compare against corporate egress ranges.
+// Tags: identity-access, entra-id, signin, entra-signin, token-session, custom-detection, tier-2
+// Search terms: token, session, ips, hour, observed, aadsignineventsbeta
 // ----------------------------------------------------------------------------
 AADSignInEventsBeta
 | where Timestamp >= ago(7d)
@@ -193,6 +211,8 @@ AADSignInEventsBeta
 // What it catches: Medium and high risk sign-ins with their risk state and source geography.
 // MITRE ATT&CK: T1078, T1110
 // Tuning: RiskLevelAggregated 50 and 100 and RiskState 4 represent medium/high and atRisk; verify in the tenant.
+// Tags: identity-access, entra-id, signin, entra-signin, custom-detection, tier-2
+// Search terms: risky, sign-ins, reported, entra, risk, geography, aadsignineventsbeta
 // ----------------------------------------------------------------------------
 AADSignInEventsBeta
 | where Timestamp >= ago(7d)
@@ -206,6 +226,8 @@ AADSignInEventsBeta
 // What it catches: Successful and failed sign-ins by guest or external accounts.
 // MITRE ATT&CK: T1078.004
 // Tuning: Review partner and B2B collaboration accounts before treating as suspicious.
+// Tags: identity-access, entra-id, signin, entra-signin, password-spray, custom-detection, tier-1
+// Search terms: guest, sign-ins, successful, failed, aadsignineventsbeta, identity access, entra id, signin
 // ----------------------------------------------------------------------------
 AADSignInEventsBeta
 | where Timestamp >= ago(7d)
@@ -219,6 +241,8 @@ AADSignInEventsBeta
 // What it catches: Service principal sign-ins with failures or activity from multiple countries.
 // MITRE ATT&CK: T1078.004, T1550.001
 // Tuning: Known multi-region service principals should be excluded by ServicePrincipalId.
+// Tags: identity-access, entra-id, signin, service-principal-signin, oauth, custom-detection, tier-2
+// Search terms: service, principal, sign-in, anomalies, sign-ins, failures, aadspnsignineventsbeta
 // ----------------------------------------------------------------------------
 AADSpnSignInEventsBeta
 | where Timestamp >= ago(7d)
@@ -232,6 +256,8 @@ AADSpnSignInEventsBeta
 // What it catches: Cloud app events that add applications, register apps, or grant OAuth consent.
 // MITRE ATT&CK: T1550.001, T1098
 // Tuning: Kept Hunting-Only until a 30-day tenant ActionType probe verifies exact CloudAppEvents action names; replace contains with pinned in~ values and exclude approved app onboarding.
+// Tags: identity-access, entra-id, signin, cloud-app-events, oauth, hunting-only, tier-2
+// Search terms: oauth, consent, grants, app, registrations, cloud, application, registration, cloudappevents
 // ----------------------------------------------------------------------------
 CloudAppEvents
 | where Timestamp >= ago(30d)
@@ -252,6 +278,8 @@ CloudAppEvents
 // What it catches: Domain logon failures grouped by action, protocol, and failure reason.
 // MITRE ATT&CK: T1110, T1556
 // Tuning: Confirm IdentityLogonEvents ActionType LogonFailed and FailureReason coverage in the portal schema; add service accounts with known protocol-specific failures to a baseline exclusion.
+// Tags: identity-access, entra-id, signin, identity-logon, custom-detection, tier-3
+// Search terms: identity, logon, failures, protocol, summary, domain, logonfailed, identitylogonevents
 // ----------------------------------------------------------------------------
 IdentityLogonEvents
 // Restrict to failed domain logons; the FailureReason branch keeps events whose action name differs.
@@ -268,6 +296,8 @@ IdentityLogonEvents
 // What it catches: Accounts that authenticate with more than one protocol within the same hour.
 // MITRE ATT&CK: T1556, T1078
 // Tuning: Servers and jump hosts may legitimately use multiple protocols; review by account type.
+// Tags: identity-access, entra-id, signin, identity-logon, custom-detection, tier-2
+// Search terms: logon, protocols, hour, authenticate, protocol, identitylogonevents
 // ----------------------------------------------------------------------------
 IdentityLogonEvents
 | where Timestamp >= ago(7d)
@@ -281,6 +311,8 @@ IdentityLogonEvents
 // What it catches: Directory service events that change groups, roles, users, passwords, or accounts.
 // MITRE ATT&CK: T1098, T1087.002
 // Tuning: Kept Hunting-Only until a 30-day tenant ActionType probe verifies IdentityDirectoryEvents action names; replace contains with pinned in~ values and baseline approved admin workflows.
+// Tags: identity-access, entra-id, signin, identity-directory, hunting-only, tier-2
+// Search terms: directory, group, role, service, groups, roles, password, identitydirectoryevents
 // ----------------------------------------------------------------------------
 IdentityDirectoryEvents
 | where Timestamp >= ago(7d)
@@ -294,6 +326,8 @@ IdentityDirectoryEvents
 // What it catches: High-volume directory queries or queries for administrative and schema objects.
 // MITRE ATT&CK: T1087.002, T1069.002
 // Tuning: Exclude vulnerability scanners and approved directory audit tools.
+// Tags: identity-access, entra-id, signin, identity-query, recon, custom-detection, tier-2
+// Search terms: ldap, samr, reconnaissance, high-volume, directory, administrative, querygroup, queryuser, enumerateusers, admin, objectclass, identityqueryevents
 // ----------------------------------------------------------------------------
 IdentityQueryEvents
 | where Timestamp >= ago(7d)
@@ -314,6 +348,8 @@ IdentityQueryEvents
 // What it catches: Directory risk posture grouped by criticality and department with recent failed or risky sign-ins.
 // MITRE ATT&CK: T1078, T1098
 // Tuning: Treat as an inventory and prioritization report, not a per-event detection.
+// Tags: identity-access, entra-id, signin, entra-signin, identity-inventory, hunting-only, tier-4
+// Search terms: identity, posture, risk, summary, sign-in, behavior, aadsignineventsbeta, identityinfo
 // ----------------------------------------------------------------------------
 IdentityInfo
 // Keep every directory account, including those with no recent sign-ins, by using a left outer join.
