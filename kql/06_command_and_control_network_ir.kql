@@ -1,0 +1,345 @@
+// ============================================================================
+// File: 06_command_and_control_network_ir.kql
+// Domain: 06 - Command and control and network egress
+// Purpose: Triage and hunt queries for outbound C2, rare and first-seen
+//   destinations, low-prevalence egress, beaconing, uncommon ports, TOR and
+//   proxy port patterns, dynamic DNS and tunnel domains, download command
+//   lines, process-specific egress, and C2 candidate summaries.
+// Design rules: Filter Timestamp first. Single-table queries with explicit
+//   thresholds are CustomDetection-Ready. Joins, baselines, interval analysis,
+//   and fleet-level summaries are Hunting-Only. Columns verified against
+//   schema/xdr_tables.json.
+// Classification summary: 8 CustomDetection-Ready, 12 Hunting-Only.
+// ============================================================================
+
+// ----------------------------------------------------------------------------
+// Query 6.1 [Tier 2]: Outbound connections to rare remote IPs
+// Classification: Hunting-Only
+// What it catches: Remote IPs contacted by two or fewer devices in the rolling window.
+// MITRE ATT&CK: T1071, T1105
+// Tuning: Shared infrastructure such as update services and CDNs will appear on first run.
+// ----------------------------------------------------------------------------
+let StartTime = ago(7d);
+DeviceNetworkEvents
+| where Timestamp >= StartTime and ActionType == "ConnectionSuccess" and isnotempty(RemoteIP)
+| summarize Devices = dcount(DeviceId), Connections = count(), FirstSeen = min(Timestamp), LastSeen = max(Timestamp), Ports = make_set(RemotePort, 5), Processes = make_set(InitiatingProcessFileName, 5) by RemoteIP
+| where Devices <= 2
+| order by FirstSeen desc
+
+// ----------------------------------------------------------------------------
+// Query 6.2 [Tier 3]: First-seen remote domains in the last day
+// Classification: Hunting-Only
+// What it catches: RemoteUrl values observed in the last day that were absent from the prior 29 days.
+// MITRE ATT&CK: T1071.001
+// Tuning: Compare against at least 14 days of baseline and exclude known tenant domains.
+// ----------------------------------------------------------------------------
+let StartTime = ago(30d);
+let BaselineCutoff = ago(1d);
+let baselineDomains = DeviceNetworkEvents
+    | where Timestamp >= StartTime and Timestamp < BaselineCutoff and isnotempty(RemoteUrl)
+    | distinct RemoteUrl;
+let recentDomains = DeviceNetworkEvents
+    | where Timestamp >= BaselineCutoff and isnotempty(RemoteUrl)
+    | summarize Devices = dcount(DeviceId), Connections = count(), FirstSeen = min(Timestamp), RemoteIPs = make_set(RemoteIP, 5) by RemoteUrl;
+recentDomains
+| join kind=leftanti baselineDomains on RemoteUrl
+| project Timestamp = FirstSeen, RemoteUrl, Devices, Connections, RemoteIPs
+| order by Timestamp desc
+
+// ----------------------------------------------------------------------------
+// Query 6.3 [Tier 2]: Low-prevalence destination per process
+// Classification: Hunting-Only
+// What it catches: A process reaching a remote IP that appears on two or fewer devices.
+// MITRE ATT&CK: T1071
+// Tuning: Rare signed vendor agents can match. Confirm the binary signer and path.
+// ----------------------------------------------------------------------------
+let StartTime = ago(7d);
+DeviceNetworkEvents
+| where Timestamp >= StartTime and ActionType == "ConnectionSuccess" and isnotempty(RemoteIP)
+| summarize DeviceCount = dcount(DeviceId), Connections = count(), FirstSeen = min(Timestamp), LastSeen = max(Timestamp) by InitiatingProcessFileName, RemoteIP, RemotePort
+| where DeviceCount <= 2
+| order by Connections desc
+
+// ----------------------------------------------------------------------------
+// Query 6.4 [Tier 3]: Long-span TLS-like connections to one destination
+// Classification: Hunting-Only
+// What it catches: Processes holding repeated 443 or 8443 connections to one IP across many active hours.
+// MITRE ATT&CK: T1071.001, T1571
+// Tuning: DeviceNetworkEvents has no connection duration or byte counts. Connection time span and active hours are the closest verified signal.
+// ----------------------------------------------------------------------------
+let StartTime = ago(7d);
+DeviceNetworkEvents
+| where Timestamp >= StartTime and ActionType == "ConnectionSuccess" and RemotePort in (443, 8443) and isnotempty(RemoteIP)
+| summarize Connections = count(), FirstSeen = min(Timestamp), LastSeen = max(Timestamp), ActiveHours = dcount(bin(Timestamp, 1h)) by DeviceId, DeviceName, InitiatingProcessFileName, RemoteIP, RemoteUrl
+| extend SpanHours = datetime_diff("hour", LastSeen, FirstSeen)
+| where ActiveHours >= 24 and SpanHours >= 48
+| order by ActiveHours desc
+
+// ----------------------------------------------------------------------------
+// Query 6.5 [Tier 3]: Beaconing candidates by time-bin activity
+// Classification: Hunting-Only
+// What it catches: Frequent steady connections to one destination spread across many 5 minute bins.
+// MITRE ATT&CK: T1071.001, T1571
+// Tuning: Pair with Query 6.6 interval statistics and verify the destination reputation.
+// ----------------------------------------------------------------------------
+let StartTime = ago(7d);
+DeviceNetworkEvents
+| where Timestamp >= StartTime and ActionType == "ConnectionSuccess" and isnotempty(RemoteIP)
+| extend TimeBin = bin(Timestamp, 5m)
+| summarize ActiveBins = dcount(TimeBin), Connections = count(), FirstSeen = min(Timestamp), LastSeen = max(Timestamp) by DeviceId, DeviceName, InitiatingProcessFileName, RemoteIP, RemotePort
+| where ActiveBins >= 12 and Connections >= ActiveBins
+| extend ConnectionsPerBin = round(todouble(Connections) / todouble(ActiveBins), 2)
+| order by ActiveBins desc
+
+// ----------------------------------------------------------------------------
+// Query 6.6 [Tier 4]: Regular interval connection analysis
+// Classification: Hunting-Only
+// What it catches: Repeated connections with a stable average interval and low interval variation.
+// MITRE ATT&CK: T1071.001, T1571
+// Tuning: High-frequency application telemetry can be periodic. Tune the minimum count and deviation ratio.
+// ----------------------------------------------------------------------------
+let StartTime = ago(7d);
+DeviceNetworkEvents
+| where Timestamp >= StartTime and ActionType == "ConnectionSuccess" and isnotempty(RemoteIP)
+| order by DeviceId, InitiatingProcessFileName, RemoteIP, RemotePort, Timestamp asc
+| serialize
+| extend PrevTime = prev(Timestamp), PrevDevice = prev(DeviceId), PrevProcess = prev(InitiatingProcessFileName), PrevIP = prev(RemoteIP), PrevPort = prev(RemotePort)
+| where DeviceId == PrevDevice and InitiatingProcessFileName == PrevProcess and RemoteIP == PrevIP and RemotePort == PrevPort
+| extend IntervalSec = datetime_diff("second", Timestamp, PrevTime)
+| summarize Connections = count(), AvgInterval = round(avg(IntervalSec), 1), StdevInterval = round(stdev(IntervalSec), 1), MinInterval = min(IntervalSec), MaxInterval = max(IntervalSec) by DeviceId, DeviceName, InitiatingProcessFileName, RemoteIP, RemotePort
+| where Connections >= 20 and StdevInterval < AvgInterval * 0.2
+| order by Connections desc
+
+// ----------------------------------------------------------------------------
+// Query 6.7 [Tier 1]: Outbound connections on uncommon remote ports
+// Classification: CustomDetection-Ready
+// What it catches: Outbound TCP connections to ports outside a small web and management allowlist.
+// MITRE ATT&CK: T1571
+// Tuning: Add approved application ports used in the tenant.
+// ----------------------------------------------------------------------------
+let StartTime = ago(7d);
+DeviceNetworkEvents
+| where Timestamp >= StartTime and ActionType == "ConnectionSuccess" and Protocol =~ "Tcp" and not(RemotePort in (22, 53, 80, 123, 443, 445, 3389, 5985, 5986))
+| project Timestamp, DeviceId, DeviceName, InitiatingProcessFileName, InitiatingProcessCommandLine, RemoteIP, RemotePort, RemoteUrl, ReportId
+| order by Timestamp desc
+
+// ----------------------------------------------------------------------------
+// Query 6.8 [Tier 2]: Egress from script interpreters and administrative tools
+// Classification: CustomDetection-Ready
+// What it catches: Command shells, script hosts, and virtualisation binaries making outbound connections.
+// MITRE ATT&CK: T1071, T1059
+// Tuning: Some software deployment and monitoring tools use these binaries for legitimate egress.
+// ----------------------------------------------------------------------------
+let StartTime = ago(7d);
+DeviceNetworkEvents
+| where Timestamp >= StartTime and ActionType == "ConnectionSuccess"
+| where InitiatingProcessFileName in~ ("powershell.exe", "pwsh.exe", "cmd.exe", "wscript.exe", "cscript.exe", "mshta.exe", "rundll32.exe", "regsvr32.exe", "certutil.exe", "bitsadmin.exe", "notepad.exe", "calc.exe", "net.exe", "sc.exe")
+| project Timestamp, DeviceId, DeviceName, InitiatingProcessFileName, InitiatingProcessCommandLine, RemoteIP, RemotePort, RemoteUrl, ReportId
+| order by Timestamp desc
+
+// ----------------------------------------------------------------------------
+// Query 6.9 [Tier 2]: Connections to common proxy and TOR ports
+// Classification: CustomDetection-Ready
+// What it catches: Outbound connections to ports commonly used by SOCKS proxies, web proxies, or TOR relays.
+// MITRE ATT&CK: T1090, T1571
+// Tuning: DeviceNetworkEvents has no proxy or VPN attribution. Port matches are heuristics and need destination review.
+// ----------------------------------------------------------------------------
+let StartTime = ago(7d);
+DeviceNetworkEvents
+| where Timestamp >= StartTime and ActionType == "ConnectionSuccess" and RemotePort in (1080, 3128, 8118, 8888, 9001, 9030, 9050, 9051)
+| project Timestamp, DeviceId, DeviceName, InitiatingProcessFileName, InitiatingProcessCommandLine, RemoteIP, RemotePort, RemoteUrl, ReportId
+| order by Timestamp desc
+
+// ----------------------------------------------------------------------------
+// Query 6.10 [Tier 2]: Dynamic DNS domain connections
+// Classification: CustomDetection-Ready
+// What it catches: Outbound connections to known dynamic DNS provider domains.
+// MITRE ATT&CK: T1071.001, T1568.002
+// Tuning: Confirm whether the tenant uses any dynamic DNS service for approved remote access.
+// ----------------------------------------------------------------------------
+let StartTime = ago(7d);
+DeviceNetworkEvents
+| where Timestamp >= StartTime and isnotempty(RemoteUrl)
+| where RemoteUrl contains "duckdns.org" or RemoteUrl contains "no-ip.com" or RemoteUrl contains "no-ip.org" or RemoteUrl contains "ddns.net" or RemoteUrl contains "dynu.com" or RemoteUrl contains "dyndns.org" or RemoteUrl contains "hopto.org" or RemoteUrl contains "zapto.org" or RemoteUrl contains "sytes.net" or RemoteUrl contains "myftp.org"
+| project Timestamp, DeviceId, DeviceName, InitiatingProcessFileName, InitiatingProcessCommandLine, RemoteIP, RemotePort, RemoteUrl, ReportId
+| order by Timestamp desc
+
+// ----------------------------------------------------------------------------
+// Query 6.11 [Tier 2]: Paste site and tunnel service domain connections
+// Classification: CustomDetection-Ready
+// What it catches: Connections to paste sites, file sharing services, and HTTP tunnel providers.
+// MITRE ATT&CK: T1102, T1071.001
+// Tuning: Block or exclude approved research and file sharing services after review.
+// ----------------------------------------------------------------------------
+let StartTime = ago(7d);
+DeviceNetworkEvents
+| where Timestamp >= StartTime and isnotempty(RemoteUrl)
+| where RemoteUrl contains "pastebin.com" or RemoteUrl contains "rentry.co" or RemoteUrl contains "paste.ee" or RemoteUrl contains "hastebin.com" or RemoteUrl contains "ghostbin" or RemoteUrl contains "transfer.sh" or RemoteUrl contains "ngrok.io" or RemoteUrl contains "ngrok-free.app" or RemoteUrl contains "trycloudflare.com" or RemoteUrl contains "serveo.net" or RemoteUrl contains "localtunnel.me" or RemoteUrl contains "pagekite.me"
+| project Timestamp, DeviceId, DeviceName, InitiatingProcessFileName, InitiatingProcessCommandLine, RemoteIP, RemotePort, RemoteUrl, ReportId
+| order by Timestamp desc
+
+// ----------------------------------------------------------------------------
+// Query 6.12 [Tier 2]: Download and callback command lines
+// Classification: CustomDetection-Ready
+// What it catches: PowerShell, certutil, bitsadmin, curl, and script hosts used with URLs or download flags.
+// MITRE ATT&CK: T1059.001, T1105, T1197
+// Tuning: Software installers and configuration management can produce legitimate matches.
+// ----------------------------------------------------------------------------
+let StartTime = ago(7d);
+DeviceProcessEvents
+| where Timestamp >= StartTime
+| where FileName in~ ("powershell.exe", "pwsh.exe", "certutil.exe", "bitsadmin.exe", "curl.exe", "wget.exe", "mshta.exe", "rundll32.exe", "regsvr32.exe")
+| where ProcessCommandLine contains "http://" or ProcessCommandLine contains "https://" or ProcessCommandLine contains "-urlcache" or ProcessCommandLine contains "downloadstring" or ProcessCommandLine contains "downloadfile" or ProcessCommandLine contains "invoke-webrequest" or ProcessCommandLine contains "bitsadmin" or ProcessCommandLine contains "/transfer"
+| project Timestamp, DeviceId, DeviceName, AccountName, FileName, ProcessCommandLine, InitiatingProcessFileName, InitiatingProcessCommandLine, ReportId
+| order by Timestamp desc
+
+// ----------------------------------------------------------------------------
+// Query 6.13 [Tier 2]: High-entropy or multi-label remote host names
+// Classification: CustomDetection-Ready
+// What it catches: Connections to long single-label host names or host names with many labels, a DGA-like heuristic.
+// MITRE ATT&CK: T1568.002, T1071.001
+// Tuning: Endpoint tables do not expose raw DNS query logs. RemoteUrl on connection events is the closest verified XDR signal. Tune length and label thresholds.
+// ----------------------------------------------------------------------------
+let StartTime = ago(7d);
+DeviceNetworkEvents
+| where Timestamp >= StartTime and ActionType == "ConnectionSuccess" and isnotempty(RemoteUrl)
+| extend HostName = tolower(tostring(split(RemoteUrl, ".")[0])), LabelCount = array_length(split(RemoteUrl, "."))
+| where strlen(HostName) >= 16 or LabelCount >= 5
+| project Timestamp, DeviceId, DeviceName, InitiatingProcessFileName, RemoteUrl, RemoteIP, RemotePort, ReportId
+| order by Timestamp desc
+
+// ----------------------------------------------------------------------------
+// Query 6.14 [Tier 2]: Process-specific egress from interpreters and Office
+// Classification: CustomDetection-Ready
+// What it catches: Script interpreters, browser script hosts, and Office applications connecting to remote IPs.
+// MITRE ATT&CK: T1071, T1059
+// Tuning: Exclude known update, telemetry, and collaboration endpoints after review.
+// ----------------------------------------------------------------------------
+let StartTime = ago(7d);
+DeviceNetworkEvents
+| where Timestamp >= StartTime and ActionType == "ConnectionSuccess" and isnotempty(RemoteIP)
+| where InitiatingProcessFileName in~ ("powershell.exe", "pwsh.exe", "wscript.exe", "cscript.exe", "mshta.exe", "rundll32.exe", "regsvr32.exe", "cmd.exe", "excel.exe", "winword.exe", "powerpnt.exe", "outlook.exe")
+| where not(RemoteIP in ("127.0.0.1", "::1"))
+| project Timestamp, DeviceId, DeviceName, InitiatingProcessFileName, InitiatingProcessCommandLine, RemoteIP, RemotePort, RemoteUrl, ReportId
+| order by Timestamp desc
+
+// ----------------------------------------------------------------------------
+// Query 6.15 [Tier 3]: Failed then successful outbound connection pattern
+// Classification: Hunting-Only
+// What it catches: Repeated failures to a destination followed by a successful connection from the same process.
+// MITRE ATT&CK: T1071
+// Tuning: Proxies and firewall changes can cause temporary failures. Adjust the follow-up window.
+// ----------------------------------------------------------------------------
+let StartTime = ago(7d);
+let failedConn = DeviceNetworkEvents
+    | where Timestamp >= StartTime and ActionType == "ConnectionFailed" and isnotempty(RemoteIP)
+    | summarize Failures = count(), FirstFailure = min(Timestamp), LastFailure = max(Timestamp) by DeviceId, DeviceName, InitiatingProcessFileName, RemoteIP, RemotePort;
+let successConn = DeviceNetworkEvents
+    | where Timestamp >= StartTime and ActionType == "ConnectionSuccess" and isnotempty(RemoteIP)
+    | project SuccessTime = Timestamp, DeviceId, DeviceName, InitiatingProcessFileName, RemoteIP, RemotePort, RemoteUrl, ReportId;
+successConn
+| join kind=inner failedConn on DeviceId, InitiatingProcessFileName, RemoteIP, RemotePort
+| where SuccessTime >= LastFailure and SuccessTime <= LastFailure + 1h and Failures >= 5
+| project Timestamp = SuccessTime, DeviceId, DeviceName, InitiatingProcessFileName, RemoteIP, RemotePort, RemoteUrl, Failures, FirstFailure, LastFailure, ReportId
+| order by Timestamp desc
+
+// ----------------------------------------------------------------------------
+// Query 6.16 [Tier 3]: High-volume outbound fan-out
+// Classification: Hunting-Only
+// What it catches: A device and process opening many connections across many destinations in one hour.
+// MITRE ATT&CK: T1041, T1071
+// Tuning: DeviceNetworkEvents has no byte counts. Connection and target counts are the closest verified signal.
+// ----------------------------------------------------------------------------
+let StartTime = ago(7d);
+DeviceNetworkEvents
+| where Timestamp >= StartTime and ActionType == "ConnectionSuccess" and isnotempty(RemoteIP)
+| summarize Connections = count(), TargetIPs = dcount(RemoteIP), TargetPorts = dcount(RemotePort), TargetUrls = dcount(RemoteUrl) by DeviceId, DeviceName, InitiatingProcessFileName, TimeBin = bin(Timestamp, 1h)
+| where Connections >= 100 and TargetIPs >= 10
+| order by Connections desc
+
+// ----------------------------------------------------------------------------
+// Query 6.17 [Tier 4]: C2 candidate summary
+// Classification: Hunting-Only
+// What it catches: Regular interval connections to rare destinations from processes with suspicious egress.
+// MITRE ATT&CK: T1071, T1571
+// Tuning: Treat as a ranked lead list. Confirm destination reputation and process signer before action.
+// ----------------------------------------------------------------------------
+let StartTime = ago(7d);
+let beaconCandidates = DeviceNetworkEvents
+    | where Timestamp >= StartTime and ActionType == "ConnectionSuccess" and isnotempty(RemoteIP)
+    | order by DeviceId, InitiatingProcessFileName, RemoteIP, RemotePort, Timestamp asc
+    | serialize
+    | extend PrevTime = prev(Timestamp), PrevDevice = prev(DeviceId), PrevProcess = prev(InitiatingProcessFileName), PrevIP = prev(RemoteIP), PrevPort = prev(RemotePort)
+    | where DeviceId == PrevDevice and InitiatingProcessFileName == PrevProcess and RemoteIP == PrevIP and RemotePort == PrevPort
+    | extend IntervalSec = datetime_diff("second", Timestamp, PrevTime)
+    | summarize Connections = count(), AvgInterval = round(avg(IntervalSec), 1), StdevInterval = round(stdev(IntervalSec), 1), LastSeen = max(Timestamp) by DeviceId, DeviceName, InitiatingProcessFileName, RemoteIP, RemotePort
+    | where Connections >= 20 and StdevInterval < AvgInterval * 0.25;
+let rareTargets = DeviceNetworkEvents
+    | where Timestamp >= StartTime and ActionType == "ConnectionSuccess" and isnotempty(RemoteIP)
+    | summarize DeviceCount = dcount(DeviceId), TargetConnections = count(), FirstSeen = min(Timestamp) by RemoteIP, RemotePort
+    | where DeviceCount <= 2;
+let suspiciousEgress = DeviceNetworkEvents
+    | where Timestamp >= StartTime and ActionType == "ConnectionSuccess"
+    | where InitiatingProcessFileName in~ ("powershell.exe", "pwsh.exe", "cmd.exe", "wscript.exe", "cscript.exe", "mshta.exe", "rundll32.exe", "regsvr32.exe", "certutil.exe", "bitsadmin.exe")
+    | summarize SuspiciousConnections = count(), SuspiciousUrls = make_set(RemoteUrl, 5) by DeviceId;
+beaconCandidates
+| join kind=inner rareTargets on RemoteIP, RemotePort
+| join kind=leftouter suspiciousEgress on DeviceId
+| project Timestamp = LastSeen, DeviceId, DeviceName, InitiatingProcessFileName, RemoteIP, RemotePort, Connections, AvgInterval, StdevInterval, DeviceCount, TargetConnections, FirstSeen, SuspiciousConnections, SuspiciousUrls
+| order by Connections desc
+
+// ----------------------------------------------------------------------------
+// Query 6.18 [Tier 3]: Outbound burst after RDP logon
+// Classification: Hunting-Only
+// What it catches: A device opening many outbound connections within 30 minutes of an RDP logon.
+// MITRE ATT&CK: T1021.001, T1071
+// Tuning: RDP session setup itself generates network traffic. Require the burst threshold and count in-context.
+// ----------------------------------------------------------------------------
+let StartTime = ago(7d);
+let rdpLogons = DeviceLogonEvents
+    | where Timestamp >= StartTime and ActionType == "LogonSuccess" and LogonType in~ ("RemoteInteractive")
+    | project LogonTime = Timestamp, DeviceId, DeviceName, AccountName, RemoteIP;
+let egress = DeviceNetworkEvents
+    | where Timestamp >= StartTime and ActionType == "ConnectionSuccess"
+    | project NetTime = Timestamp, DeviceId, DeviceName, InitiatingProcessFileName, RemoteIP, RemotePort, RemoteUrl, ReportId;
+egress
+| join kind=inner rdpLogons on DeviceId
+| where NetTime >= LogonTime and NetTime <= LogonTime + 30m
+| summarize Connections = count(), Targets = dcount(RemoteIP), Ports = dcount(RemotePort), SampleUrls = make_set(RemoteUrl, 5) by DeviceId, DeviceName, AccountName, InitiatingProcessFileName
+| where Targets >= 10
+| order by Connections desc
+
+// ----------------------------------------------------------------------------
+// Query 6.19 [Tier 2]: PowerShell download activity in DeviceEvents
+// Classification: Hunting-Only
+// What it catches: DeviceEvents PowerShellCommand records containing URLs or download cmdlets.
+// MITRE ATT&CK: T1059.001, T1105
+// Tuning: DeviceEvents ActionType coverage varies by tenant and license. Run the 30-day DeviceEvents ActionType probe before relying on PowerShellCommand. Kept Hunting-Only until verified.
+// ----------------------------------------------------------------------------
+let StartTime = ago(7d);
+DeviceEvents
+| where Timestamp >= StartTime and ActionType == "PowerShellCommand"
+| where ProcessCommandLine contains "http://" or ProcessCommandLine contains "https://" or ProcessCommandLine contains "downloadstring" or ProcessCommandLine contains "downloadfile" or ProcessCommandLine contains "invoke-webrequest" or ProcessCommandLine contains "net.webclient"
+| project Timestamp, DeviceId, DeviceName, ActionType, ProcessCommandLine, InitiatingProcessFileName, InitiatingProcessAccountName, ReportId
+| order by Timestamp desc
+
+// ----------------------------------------------------------------------------
+// Query 6.20 [Tier 3]: Uncommon egress from internet-facing devices
+// Classification: Hunting-Only
+// What it catches: Internet-facing devices making unusual outbound connections to rare ports or destinations.
+// MITRE ATT&CK: T1071
+// Tuning: Confirm exposure state in DeviceInfo and exclude server roles that legitimately egress on these ports.
+// ----------------------------------------------------------------------------
+let StartTime = ago(7d);
+let egress = DeviceNetworkEvents
+    | where Timestamp >= StartTime and ActionType == "ConnectionSuccess" and isnotempty(RemoteIP)
+    | where not(RemotePort in (22, 53, 80, 123, 443, 445, 3389, 5985, 5986))
+    | summarize Connections = count(), Targets = dcount(RemoteIP), FirstSeen = min(Timestamp) by DeviceId, DeviceName
+    | where Targets >= 3;
+DeviceInfo
+| where Timestamp >= ago(1d)
+| project SnapshotTime = Timestamp, DeviceId, DeviceName, PublicIP, IsInternetFacing, OSPlatform, ExposureLevel
+| join kind=inner egress on DeviceId, DeviceName
+| where IsInternetFacing == true
+| project Timestamp = SnapshotTime, DeviceId, DeviceName, PublicIP, IsInternetFacing, OSPlatform, ExposureLevel, Connections, Targets, FirstSeen
+| order by Connections desc

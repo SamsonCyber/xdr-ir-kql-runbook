@@ -1,0 +1,320 @@
+// ============================================================================
+// File: 17_triage_timeline_and_incident_scope_ir.kql
+// Purpose: Incident triage timelines and scope pivots for Microsoft Defender XDR.
+// Design rules:
+//   - Every query is analyst-scoped with placeholder parameters at the top.
+//   - Every table is bounded by Timestamp before joins or unions.
+//   - Timeline queries unify entities with stable keys such as DeviceId, AccountUpn,
+//     NetworkMessageId, AlertId, ProcessUniqueId, and LogonId.
+//   - Parameterized triage queries are Hunting-Only, not Custom Detection rules.
+// Summary: 12 queries, 0 CustomDetection-Ready, 12 Hunting-Only.
+// ============================================================================
+
+// ----------------------------------------------------------------------------
+// Query 17.1 [Tier 3]: Device activity timeline in an incident window
+// Classification: Hunting-Only
+// What it catches: Unified process, network, file, registry, and logon events for one device in a bounded window.
+// MITRE ATT&CK: N/A (triage)
+// Tuning: Set incidentStart, incidentEnd, and targetDeviceId before running.
+// ----------------------------------------------------------------------------
+let incidentStart = datetime(2026-12-01T00:00:00Z);
+let incidentEnd = datetime(2026-12-02T00:00:00Z);
+let targetDeviceId = "PASTE_DEVICE_ID";
+let proc = DeviceProcessEvents
+    | where Timestamp between (incidentStart .. incidentEnd)
+    | where DeviceId =~ targetDeviceId
+    | project Timestamp, EventType = "ProcessCreated", DeviceId, DeviceName, AccountName, Action = FileName, Detail = ProcessCommandLine, InitiatingProcessFileName, ProcessUniqueId, ReportId;
+let net = DeviceNetworkEvents
+    | where Timestamp between (incidentStart .. incidentEnd)
+    | where DeviceId =~ targetDeviceId
+    | project Timestamp, EventType = "NetworkConnection", DeviceId, DeviceName, AccountName = InitiatingProcessAccountName, Action = RemoteIP, Detail = strcat(tostring(RemotePort), " ", RemoteUrl), InitiatingProcessFileName, ProcessUniqueId = InitiatingProcessUniqueId, ReportId;
+let file = DeviceFileEvents
+    | where Timestamp between (incidentStart .. incidentEnd)
+    | where DeviceId =~ targetDeviceId
+    | project Timestamp, EventType = "FileActivity", DeviceId, DeviceName, AccountName = InitiatingProcessAccountName, Action = ActionType, Detail = strcat(FolderPath, " ", FileName), InitiatingProcessFileName, ProcessUniqueId = InitiatingProcessUniqueId, ReportId;
+let reg = DeviceRegistryEvents
+    | where Timestamp between (incidentStart .. incidentEnd)
+    | where DeviceId =~ targetDeviceId
+    | project Timestamp, EventType = "RegistryActivity", DeviceId, DeviceName, AccountName = InitiatingProcessAccountName, Action = ActionType, Detail = RegistryKey, InitiatingProcessFileName, ProcessUniqueId = InitiatingProcessUniqueId, ReportId;
+let logon = DeviceLogonEvents
+    | where Timestamp between (incidentStart .. incidentEnd)
+    | where DeviceId =~ targetDeviceId
+    | project Timestamp, EventType = "LogonActivity", DeviceId, DeviceName, AccountName, Action = ActionType, Detail = strcat(LogonType, " ", RemoteIP), InitiatingProcessFileName, ProcessUniqueId = InitiatingProcessUniqueId, ReportId;
+union proc, net, file, reg, logon
+| order by Timestamp asc
+
+
+// ----------------------------------------------------------------------------
+// Query 17.2 [Tier 3]: User identity timeline across Entra and Defender for Identity
+// Classification: Hunting-Only
+// What it catches: Sign-in, identity logon, and directory activity for one account in a bounded window.
+// MITRE ATT&CK: N/A (triage)
+// Tuning: Set incidentStart, incidentEnd, and targetUserUpn before running.
+// ----------------------------------------------------------------------------
+let incidentStart = datetime(2026-12-01T00:00:00Z);
+let incidentEnd = datetime(2026-12-02T00:00:00Z);
+let targetUserUpn = "PASTE_USER_UPN";
+let entra = AADSignInEventsBeta
+    | where Timestamp between (incidentStart .. incidentEnd)
+    | where AccountUpn =~ targetUserUpn
+    | project Timestamp, EventType = "EntraSignIn", AccountUpn, Action = strcat(Application, " ", tostring(ErrorCode)), Detail = strcat(Country, " ", ClientAppUsed), IPAddress, DeviceName, Application, ReportId;
+let idlogon = IdentityLogonEvents
+    | where Timestamp between (incidentStart .. incidentEnd)
+    | where AccountUpn =~ targetUserUpn
+    | project Timestamp, EventType = "IdentityLogon", AccountUpn, Action = ActionType, Detail = strcat(LogonType, " ", Protocol, " ", FailureReason), IPAddress, DeviceName, Application, ReportId;
+let iddir = IdentityDirectoryEvents
+    | where Timestamp between (incidentStart .. incidentEnd)
+    | where AccountUpn =~ targetUserUpn or TargetAccountUpn =~ targetUserUpn
+    | project Timestamp, EventType = "DirectoryActivity", AccountUpn, Action = ActionType, Detail = strcat(DestinationDeviceName, " ", DestinationIPAddress), IPAddress, DeviceName, Application, ReportId;
+union entra, idlogon, iddir
+| order by Timestamp asc
+
+
+// ----------------------------------------------------------------------------
+// Query 17.3 [Tier 3]: Process tree expansion by ProcessUniqueId and InitiatingProcessUniqueId
+// Classification: Hunting-Only
+// What it catches: Root process, direct children, and grandchildren on one device using process lineage keys.
+// MITRE ATT&CK: N/A (triage)
+// Tuning: Set targetDeviceId and rootProcessUniqueId from the alert or timeline evidence.
+// ----------------------------------------------------------------------------
+let incidentStart = datetime(2026-12-01T00:00:00Z);
+let incidentEnd = datetime(2026-12-02T00:00:00Z);
+let targetDeviceId = "PASTE_DEVICE_ID";
+let rootProcessUniqueId = "PASTE_PROCESS_UNIQUE_ID";
+let procs = DeviceProcessEvents
+    | where Timestamp between (incidentStart .. incidentEnd)
+    | where DeviceId =~ targetDeviceId
+    | project Timestamp, DeviceId, DeviceName, AccountName, FileName, FolderPath, ProcessCommandLine, ProcessCreationTime, ProcessUniqueId, InitiatingProcessUniqueId, InitiatingProcessFileName, SHA256, ReportId;
+let root = procs
+    | where ProcessUniqueId =~ rootProcessUniqueId
+    | extend Depth = 0, LineageRoot = ProcessUniqueId;
+let children = procs
+    | join kind=inner (root | project ParentUniqueId = ProcessUniqueId) on $left.InitiatingProcessUniqueId == $right.ParentUniqueId
+    | project Timestamp, DeviceId, DeviceName, AccountName, FileName, FolderPath, ProcessCommandLine, ProcessCreationTime, ProcessUniqueId, InitiatingProcessUniqueId, InitiatingProcessFileName, SHA256, ReportId
+    | extend Depth = 1, LineageRoot = rootProcessUniqueId;
+let grandchildren = procs
+    | join kind=inner (children | project ParentUniqueId = ProcessUniqueId) on $left.InitiatingProcessUniqueId == $right.ParentUniqueId
+    | project Timestamp, DeviceId, DeviceName, AccountName, FileName, FolderPath, ProcessCommandLine, ProcessCreationTime, ProcessUniqueId, InitiatingProcessUniqueId, InitiatingProcessFileName, SHA256, ReportId
+    | extend Depth = 2, LineageRoot = rootProcessUniqueId;
+union root, children, grandchildren
+| order by ProcessCreationTime asc
+
+
+// ----------------------------------------------------------------------------
+// Query 17.4 [Tier 2]: Network activity timeline for a device or remote IP
+// Classification: Hunting-Only
+// What it catches: Inbound and outbound connection events for a device or remote IP in a bounded window.
+// MITRE ATT&CK: N/A (triage)
+// Tuning: Set targetDeviceId and targetRemoteIP before running.
+// ----------------------------------------------------------------------------
+let incidentStart = datetime(2026-12-01T00:00:00Z);
+let incidentEnd = datetime(2026-12-02T00:00:00Z);
+let targetDeviceId = "PASTE_DEVICE_ID";
+let targetRemoteIP = "PASTE_REMOTE_IP";
+DeviceNetworkEvents
+| where Timestamp between (incidentStart .. incidentEnd)
+| where DeviceId =~ targetDeviceId or RemoteIP =~ targetRemoteIP
+| where ActionType in~ ("ConnectionSuccess", "ConnectionFailed", "InboundConnectionAccepted")
+| project Timestamp, DeviceId, DeviceName, ActionType, InitiatingProcessFileName, InitiatingProcessCommandLine, InitiatingProcessAccountName, RemoteIP, RemotePort, RemoteUrl, LocalIP, LocalPort, Protocol, InitiatingProcessUniqueId, ReportId
+| order by Timestamp asc
+
+
+// ----------------------------------------------------------------------------
+// Query 17.5 [Tier 2]: File activity timeline for a device or file hash
+// Classification: Hunting-Only
+// What it catches: File creation, modification, rename, and deletion events for a device or hash.
+// MITRE ATT&CK: N/A (triage)
+// Tuning: Set targetDeviceId and targetSHA256 before running.
+// ----------------------------------------------------------------------------
+let incidentStart = datetime(2026-12-01T00:00:00Z);
+let incidentEnd = datetime(2026-12-02T00:00:00Z);
+let targetDeviceId = "PASTE_DEVICE_ID";
+let targetSHA256 = "PASTE_SHA256";
+DeviceFileEvents
+| where Timestamp between (incidentStart .. incidentEnd)
+| where DeviceId =~ targetDeviceId or SHA256 =~ targetSHA256 or InitiatingProcessSHA256 =~ targetSHA256
+| project Timestamp, DeviceId, DeviceName, ActionType, FileName, FolderPath, PreviousFolderPath, SHA256, FileSize, FileOriginUrl, FileOriginIP, InitiatingProcessFileName, InitiatingProcessCommandLine, InitiatingProcessAccountName, InitiatingProcessUniqueId, ReportId
+| order by Timestamp asc
+
+
+// ----------------------------------------------------------------------------
+// Query 17.6 [Tier 2]: Logon timeline for a device, account, or source IP
+// Classification: Hunting-Only
+// What it catches: Successful and failed logons for a scoped device, account name, or remote IP.
+// MITRE ATT&CK: N/A (triage)
+// Tuning: Set targetDeviceId, targetAccountName, and targetRemoteIP before running.
+// ----------------------------------------------------------------------------
+let incidentStart = datetime(2026-12-01T00:00:00Z);
+let incidentEnd = datetime(2026-12-02T00:00:00Z);
+let targetDeviceId = "PASTE_DEVICE_ID";
+let targetAccountName = "PASTE_ACCOUNT_NAME";
+let targetRemoteIP = "PASTE_REMOTE_IP";
+DeviceLogonEvents
+| where Timestamp between (incidentStart .. incidentEnd)
+| where DeviceId =~ targetDeviceId or AccountName =~ targetAccountName or RemoteIP =~ targetRemoteIP
+| project Timestamp, DeviceId, DeviceName, ActionType, LogonType, AccountName, AccountDomain, FailureReason, IsLocalAdmin, LogonId, RemoteIP, RemotePort, RemoteDeviceName, Protocol, InitiatingProcessFileName, ReportId
+| order by Timestamp asc
+
+
+// ----------------------------------------------------------------------------
+// Query 17.7 [Tier 2]: Alert evidence timeline for one alert
+// Classification: Hunting-Only
+// What it catches: All evidence entities attached to one alert ordered by time.
+// MITRE ATT&CK: N/A (triage)
+// Tuning: Set targetAlertId from the incident or alert queue.
+// ----------------------------------------------------------------------------
+let incidentStart = datetime(2026-12-01T00:00:00Z);
+let incidentEnd = datetime(2026-12-02T00:00:00Z);
+let targetAlertId = "PASTE_ALERT_ID";
+AlertEvidence
+| where Timestamp between (incidentStart .. incidentEnd)
+| where AlertId =~ targetAlertId
+| project Timestamp, AlertId, Title, Severity, ServiceSource, DetectionSource, EntityType, EvidenceRole, DeviceId, DeviceName, AccountName, AccountUpn, RemoteIP, RemoteUrl, FileName, FolderPath, SHA256, ProcessCommandLine, NetworkMessageId, EmailSubject, Application, RegistryKey, RegistryValueData
+| order by Timestamp asc
+
+
+// ----------------------------------------------------------------------------
+// Query 17.8 [Tier 3]: Email delivery, post-delivery, and click timeline
+// Classification: Hunting-Only
+// What it catches: Email delivery events, post-delivery actions, and URL clicks for one message or recipient.
+// MITRE ATT&CK: N/A (triage)
+// Tuning: Set targetNetworkMessageId and targetRecipient before running.
+// ----------------------------------------------------------------------------
+let incidentStart = datetime(2026-12-01T00:00:00Z);
+let incidentEnd = datetime(2026-12-02T00:00:00Z);
+let targetNetworkMessageId = "PASTE_NETWORK_MESSAGE_ID";
+let targetRecipient = "PASTE_RECIPIENT_EMAIL";
+let email_events = EmailEvents
+    | where Timestamp between (incidentStart .. incidentEnd)
+    | where NetworkMessageId =~ targetNetworkMessageId or RecipientEmailAddress =~ targetRecipient
+    | project Timestamp, EventType = "EmailEvent", NetworkMessageId, Sender = SenderFromAddress, Recipient = RecipientEmailAddress, Action = DeliveryAction, Detail = strcat(Subject, " threats=", ThreatTypes), ReportId;
+let post_delivery = EmailPostDeliveryEvents
+    | where Timestamp between (incidentStart .. incidentEnd)
+    | where NetworkMessageId =~ targetNetworkMessageId or RecipientEmailAddress =~ targetRecipient
+    | project Timestamp, EventType = "PostDelivery", NetworkMessageId, Sender = SenderFromAddress, Recipient = RecipientEmailAddress, Action = Action, Detail = strcat(ActionType, " ", ActionResult), ReportId;
+let url_clicks = UrlClickEvents
+    | where Timestamp between (incidentStart .. incidentEnd)
+    | where NetworkMessageId =~ targetNetworkMessageId or AccountUpn =~ targetRecipient
+    | project Timestamp, EventType = "UrlClick", NetworkMessageId, Sender = "", Recipient = AccountUpn, Action = ActionType, Detail = Url, ReportId;
+union email_events, post_delivery, url_clicks
+| order by Timestamp asc
+
+
+// ----------------------------------------------------------------------------
+// Query 17.9 [Tier 2]: Cloud app activity timeline for an account or IP
+// Classification: Hunting-Only
+// What it catches: Cloud app audit events for one account object ID or source IP in a bounded window.
+// MITRE ATT&CK: N/A (triage)
+// Tuning: Set targetAccountObjectId and targetIP before running.
+// ----------------------------------------------------------------------------
+let incidentStart = datetime(2026-12-01T00:00:00Z);
+let incidentEnd = datetime(2026-12-02T00:00:00Z);
+let targetAccountObjectId = "PASTE_ACCOUNT_OBJECT_ID";
+let targetIP = "PASTE_IP";
+CloudAppEvents
+| where Timestamp between (incidentStart .. incidentEnd)
+| where AccountObjectId =~ targetAccountObjectId or IPAddress =~ targetIP
+| project Timestamp, ActionType, Application, AccountDisplayName, AccountObjectId, IPAddress, CountryCode, UserAgent, IsAdminOperation, ObjectName, ObjectType, AdditionalFields, ReportId
+| order by Timestamp asc
+
+
+// ----------------------------------------------------------------------------
+// Query 17.10 [Tier 3]: Hash, IP, and account pivot scope summary
+// Classification: Hunting-Only
+// What it catches: Device-level hit counts for one file hash, one remote IP, and one account over 30 days.
+// MITRE ATT&CK: N/A (triage)
+// Tuning: Set targetSHA256, targetIP, and targetAccount before running.
+// ----------------------------------------------------------------------------
+let StartTime = ago(30d);
+let targetSHA256 = "PASTE_SHA256";
+let targetIP = "PASTE_IP";
+let targetAccount = "PASTE_ACCOUNT_NAME";
+let hash_hits = DeviceProcessEvents
+    | where Timestamp >= StartTime
+    | where SHA256 =~ targetSHA256 or InitiatingProcessSHA256 =~ targetSHA256
+    | summarize Hits = count(), FirstSeen = min(Timestamp), LastSeen = max(Timestamp) by DeviceId, DeviceName, AccountName, FileName
+    | project PivotType = "FileHash", DeviceId, DeviceName, AccountName, ObjectDetail = FileName, Hits, FirstSeen, LastSeen;
+let ip_hits = DeviceNetworkEvents
+    | where Timestamp >= StartTime
+    | where RemoteIP =~ targetIP
+    | summarize Hits = count(), FirstSeen = min(Timestamp), LastSeen = max(Timestamp) by DeviceId, DeviceName, InitiatingProcessAccountName, InitiatingProcessFileName
+    | project PivotType = "RemoteIP", DeviceId, DeviceName, AccountName = InitiatingProcessAccountName, ObjectDetail = InitiatingProcessFileName, Hits, FirstSeen, LastSeen;
+let account_hits = DeviceLogonEvents
+    | where Timestamp >= StartTime
+    | where AccountName =~ targetAccount
+    | summarize Hits = count(), FirstSeen = min(Timestamp), LastSeen = max(Timestamp) by DeviceId, DeviceName, AccountName, ActionType, LogonType
+    | project PivotType = "Account", DeviceId, DeviceName, AccountName, ObjectDetail = strcat(ActionType, " ", LogonType), Hits, FirstSeen, LastSeen;
+union hash_hits, ip_hits, account_hits
+| order by Hits desc
+
+
+// ----------------------------------------------------------------------------
+// Query 17.11 [Tier 3]: Cross-table incident timeline union
+// Classification: Hunting-Only
+// What it catches: Endpoint, email, cloud, sign-in, and alert events unified for one device, account, IP, or alert.
+// MITRE ATT&CK: N/A (triage)
+// Tuning: Set targetDeviceId, targetAccount, targetIP, and targetAlertId before running.
+// ----------------------------------------------------------------------------
+let incidentStart = datetime(2026-12-01T00:00:00Z);
+let incidentEnd = datetime(2026-12-02T00:00:00Z);
+let targetDeviceId = "PASTE_DEVICE_ID";
+let targetAccount = "PASTE_ACCOUNT_UPN";
+let targetIP = "PASTE_IP";
+let targetAlertId = "PASTE_ALERT_ID";
+let proc_timeline = DeviceProcessEvents
+    | where Timestamp between (incidentStart .. incidentEnd)
+    | where DeviceId =~ targetDeviceId or AccountUpn =~ targetAccount or AccountName =~ targetAccount
+    | project Timestamp, SourceTable = "DeviceProcessEvents", EventSummary = strcat(FileName, " ", ProcessCommandLine), DeviceId, DeviceName, Account = AccountName, IPAddress = "", ReportId, AlertId = "";
+let net_timeline = DeviceNetworkEvents
+    | where Timestamp between (incidentStart .. incidentEnd)
+    | where DeviceId =~ targetDeviceId or InitiatingProcessAccountUpn =~ targetAccount or RemoteIP =~ targetIP
+    | project Timestamp, SourceTable = "DeviceNetworkEvents", EventSummary = strcat(InitiatingProcessFileName, " -> ", RemoteIP, ":", tostring(RemotePort), " ", RemoteUrl), DeviceId, DeviceName, Account = InitiatingProcessAccountName, IPAddress = RemoteIP, ReportId, AlertId = "";
+let file_timeline = DeviceFileEvents
+    | where Timestamp between (incidentStart .. incidentEnd)
+    | where DeviceId =~ targetDeviceId or InitiatingProcessAccountUpn =~ targetAccount
+    | project Timestamp, SourceTable = "DeviceFileEvents", EventSummary = strcat(ActionType, " ", FolderPath, " ", FileName), DeviceId, DeviceName, Account = InitiatingProcessAccountName, IPAddress = "", ReportId, AlertId = "";
+let logon_timeline = DeviceLogonEvents
+    | where Timestamp between (incidentStart .. incidentEnd)
+    | where DeviceId =~ targetDeviceId or AccountName =~ targetAccount or RemoteIP =~ targetIP
+    | project Timestamp, SourceTable = "DeviceLogonEvents", EventSummary = strcat(ActionType, " ", LogonType, " ", RemoteIP), DeviceId, DeviceName, Account = AccountName, IPAddress = RemoteIP, ReportId, AlertId = "";
+let email_timeline = EmailEvents
+    | where Timestamp between (incidentStart .. incidentEnd)
+    | where RecipientEmailAddress =~ targetAccount or SenderFromAddress =~ targetAccount or SenderIPv4 =~ targetIP
+    | project Timestamp, SourceTable = "EmailEvents", EventSummary = strcat(Subject, " from ", SenderFromAddress), DeviceId = "", DeviceName = "", Account = RecipientEmailAddress, IPAddress = SenderIPv4, ReportId, AlertId = "";
+let cloud_timeline = CloudAppEvents
+    | where Timestamp between (incidentStart .. incidentEnd)
+    | where AccountDisplayName =~ targetAccount or AccountObjectId =~ targetAccount or IPAddress =~ targetIP
+    | project Timestamp, SourceTable = "CloudAppEvents", EventSummary = strcat(Application, " ", ActionType, " ", ObjectName), DeviceId = "", DeviceName = "", Account = AccountDisplayName, IPAddress = IPAddress, ReportId, AlertId = "";
+let signin_timeline = AADSignInEventsBeta
+    | where Timestamp between (incidentStart .. incidentEnd)
+    | where AccountUpn =~ targetAccount or IPAddress =~ targetIP
+    | project Timestamp, SourceTable = "AADSignInEventsBeta", EventSummary = strcat(Application, " error=", tostring(ErrorCode)), DeviceId = "", DeviceName, Account = AccountUpn, IPAddress = IPAddress, ReportId, AlertId = "";
+let alert_timeline = AlertEvidence
+    | where Timestamp between (incidentStart .. incidentEnd)
+    | where DeviceId =~ targetDeviceId or AccountUpn =~ targetAccount or AlertId =~ targetAlertId
+    | project Timestamp, SourceTable = "AlertEvidence", EventSummary = Title, DeviceId, DeviceName, Account = AccountName, IPAddress = RemoteIP, ReportId = "", AlertId;
+union proc_timeline, net_timeline, file_timeline, logon_timeline, email_timeline, cloud_timeline, signin_timeline, alert_timeline
+| order by Timestamp asc
+
+
+// ----------------------------------------------------------------------------
+// Query 17.12 [Tier 3]: Bounded incident window event summary
+// Classification: Hunting-Only
+// What it catches: Hourly event counts by source table and device for a scoped identity or device in the incident window.
+// MITRE ATT&CK: N/A (triage)
+// Tuning: Set incidentStart, incidentEnd, targetDeviceId, and targetAccount before running.
+// ----------------------------------------------------------------------------
+let incidentStart = datetime(2026-12-01T00:00:00Z);
+let incidentEnd = datetime(2026-12-02T00:00:00Z);
+let targetDeviceId = "PASTE_DEVICE_ID";
+let targetAccount = "PASTE_ACCOUNT_UPN";
+union withsource = Source
+    DeviceProcessEvents,
+    DeviceNetworkEvents,
+    DeviceFileEvents,
+    DeviceLogonEvents,
+    AlertEvidence
+| where Timestamp between (incidentStart .. incidentEnd)
+| where DeviceId =~ targetDeviceId or AccountUpn =~ targetAccount or AccountName =~ targetAccount or InitiatingProcessAccountUpn =~ targetAccount
+| summarize EventCount = count(), FirstEvent = min(Timestamp), LastEvent = max(Timestamp) by Source, DeviceId, DeviceName, TimeBucket = bin(Timestamp, 1h)
+| order by TimeBucket asc

@@ -1,0 +1,262 @@
+// ============================================================================
+// File: 07_payload_and_file_activity_ir.kql
+// Domain: Payload delivery, file drops, and file activity
+// Purpose: File and payload incident response hunts for Microsoft Defender
+//          XDR Advanced Hunting.
+// Design rules:
+//   - Defender XDR Advanced Hunting tables only, per schema/xdr_tables.json.
+//   - Every query filters on Timestamp with ago() or a StartTime variable.
+//   - One query per block, two blank lines between blocks.
+//   - No containment actions, automatic response logic, or Sentinel tables.
+//   - CustomDetection-Ready queries use one table and no join or union.
+// Classification summary:
+//   CustomDetection-Ready: 11
+//   Hunting-Only: 4
+// Tier summary: T1=2, T2=9, T3=3, T4=1
+// ============================================================================
+
+
+// Query 7.1 [Tier 1]: Executable and script drops in staging directories
+// Classification: CustomDetection-Ready
+// What it catches: Writable staging directories receiving executable or script files.
+// MITRE ATT&CK: T1105, T1059, T1027
+// Tuning: Exclude approved installer and agent paths seen in your tenant.
+// ----------------------------------------------------------------------------
+DeviceFileEvents
+| where Timestamp >= ago(7d)
+| where ActionType in~ ("FileCreated", "FileModified")
+| where FileName matches regex @"(?i)\.(exe|dll|ps1|bat|cmd|vbs|vbe|js|jse|hta|scr|msi|lnk)$"
+| where FolderPath contains @"\Temp\" or FolderPath contains @"\AppData\" or FolderPath contains @"\ProgramData\" or FolderPath contains @"\Public\" or FolderPath contains @"\PerfLogs\"
+| project Timestamp, DeviceId, DeviceName, FileName, FolderPath, SHA1, SHA256, InitiatingProcessFileName, InitiatingProcessCommandLine, ReportId
+| order by Timestamp desc
+
+
+// Query 7.2 [Tier 2]: Web shell extensions dropped in web roots
+// Classification: CustomDetection-Ready
+// What it catches: Script or executable extensions written under common web server roots.
+// MITRE ATT&CK: T1505.003
+// Tuning: Add custom application web root paths used by your IIS, Apache, or Tomcat hosts.
+// ----------------------------------------------------------------------------
+DeviceFileEvents
+| where Timestamp >= ago(7d)
+| where ActionType in~ ("FileCreated", "FileModified", "FileRenamed")
+| where FileName matches regex @"(?i)\.(asp|aspx|ashx|asmx|aspq|axd|cer|cdx|php|php[0-9]|phtml|jsp|jspx|jspf|cgi|pl)$"
+| where FolderPath contains @"\inetpub\" or FolderPath contains @"\wwwroot\" or FolderPath contains @"\htdocs\" or FolderPath contains @"\www\" or FolderPath contains @"\tomcat\" or FolderPath contains @"\apache\" or FolderPath contains @"\nginx\"
+| project Timestamp, DeviceId, DeviceName, FileName, FolderPath, SHA1, SHA256, InitiatingProcessFileName, InitiatingProcessCommandLine, ReportId
+| order by Timestamp desc
+
+
+// Query 7.3 [Tier 1]: Archive, disk image, and shortcut drops in user-writable paths
+// Classification: CustomDetection-Ready
+// What it catches: Archives, disk images, and shortcut files created in common staging locations.
+// MITRE ATT&CK: T1105, T1566, T1027
+// Tuning: Application updaters and backup tools can create these files; baseline known paths.
+// ----------------------------------------------------------------------------
+DeviceFileEvents
+| where Timestamp >= ago(7d)
+| where ActionType == "FileCreated"
+| where FileName matches regex @"(?i)\.(zip|rar|7z|tar|gz|tgz|bz2|xz|cab|iso|img|vhd|vhdx|vmdk|lnk)$"
+| where FolderPath contains @"\Temp\" or FolderPath contains @"\Downloads\" or FolderPath contains @"\AppData\" or FolderPath contains @"\Public\" or FolderPath contains @"\PerfLogs\"
+| project Timestamp, DeviceId, DeviceName, FileName, FolderPath, FileSize, SHA1, SHA256, FileOriginUrl, FileOriginIP, InitiatingProcessFileName, ReportId
+| order by Timestamp desc
+
+
+// Query 7.4 [Tier 2]: Files downloaded from the internet with origin metadata
+// Classification: CustomDetection-Ready
+// What it catches: File events that record an origin URL or origin IP for the downloaded file.
+// MITRE ATT&CK: T1105, T1566
+// Tuning: Browser downloads dominate this result set; filter by extension or path when triaging.
+// ----------------------------------------------------------------------------
+DeviceFileEvents
+| where Timestamp >= ago(7d)
+| where ActionType in~ ("FileCreated", "FileModified")
+| where isnotempty(FileOriginUrl) or isnotempty(FileOriginIP)
+| project Timestamp, DeviceId, DeviceName, FileName, FolderPath, SHA256, SHA1, FileSize, FileOriginUrl, FileOriginIP, FileOriginReferrerUrl, InitiatingProcessFileName, InitiatingProcessCommandLine, ReportId
+| order by Timestamp desc
+
+
+// Query 7.5 [Tier 2]: Executables renamed after creation
+// Classification: CustomDetection-Ready
+// What it catches: Executable or script file names that changed from a previous name.
+// MITRE ATT&CK: T1036.003
+// Tuning: Software installers commonly rename binaries during updates; exclude signed installers.
+// ----------------------------------------------------------------------------
+DeviceFileEvents
+| where Timestamp >= ago(7d)
+| where ActionType == "FileRenamed" or isnotempty(PreviousFileName)
+| where FileName matches regex @"(?i)\.(exe|dll|scr|com|ps1|bat|cmd|vbs|js|hta|msi)$"
+| where isnotempty(PreviousFileName)
+| project Timestamp, DeviceId, DeviceName, PreviousFileName, PreviousFolderPath, FileName, FolderPath, SHA256, InitiatingProcessFileName, InitiatingProcessCommandLine, ReportId
+| order by Timestamp desc
+
+
+// Query 7.6 [Tier 2]: PowerShell, bitsadmin, and certutil download activity
+// Classification: CustomDetection-Ready
+// What it catches: Command lines that pull content from the network with common built-in tools.
+// MITRE ATT&CK: T1105, T1059.001
+// Tuning: Administrative scripts may use these commands; review the URL and parent process.
+// ----------------------------------------------------------------------------
+DeviceProcessEvents
+| where Timestamp >= ago(7d)
+| where FileName in~ ("powershell.exe", "pwsh.exe", "bitsadmin.exe", "certutil.exe", "curl.exe", "wget.exe")
+| where ProcessCommandLine matches regex @"(?i)(downloadfile|invoke-webrequest|\biwr\b|start-bitstransfer|/transfer|-urlcache|-split|http://|https://)"
+| project Timestamp, DeviceId, DeviceName, AccountName, FileName, ProcessCommandLine, InitiatingProcessFileName, InitiatingProcessCommandLine, SHA1, SHA256, ReportId
+| order by Timestamp desc
+
+
+// Query 7.7 [Tier 2]: Suspicious DLL writes in user-writable directories
+// Classification: CustomDetection-Ready
+// What it catches: DLL files written under Temp, AppData, ProgramData, Public, or PerfLogs.
+// MITRE ATT&CK: T1574.001, T1105
+// Tuning: Some applications extract DLLs to AppData; baseline signed vendor subfolders.
+// ----------------------------------------------------------------------------
+DeviceFileEvents
+| where Timestamp >= ago(7d)
+| where ActionType in~ ("FileCreated", "FileModified")
+| where FileName matches regex @"(?i)\.dll$"
+| where FolderPath contains @"\Temp\" or FolderPath contains @"\AppData\" or FolderPath contains @"\ProgramData\" or FolderPath contains @"\Public\" or FolderPath contains @"\PerfLogs\"
+| project Timestamp, DeviceId, DeviceName, FileName, FolderPath, SHA1, SHA256, FileSize, InitiatingProcessFileName, InitiatingProcessCommandLine, ReportId
+| order by Timestamp desc
+
+
+// Query 7.8 [Tier 2]: Startup folder and user profile drops
+// Classification: CustomDetection-Ready
+// What it catches: Executables, scripts, and shortcuts written to Startup folders or profile roots.
+// MITRE ATT&CK: T1547.001, T1037
+// Tuning: Exclude approved logon scripts and managed shortcut deployment paths.
+// ----------------------------------------------------------------------------
+DeviceFileEvents
+| where Timestamp >= ago(7d)
+| where ActionType in~ ("FileCreated", "FileModified")
+| where FileName matches regex @"(?i)\.(exe|dll|ps1|bat|cmd|vbs|vbe|js|jse|hta|scr|lnk|url)$"
+| where FolderPath contains @"\Start Menu\Programs\Startup" or FolderPath contains @"\Startup\" or FolderPath contains @"\AppData\Roaming\" or FolderPath contains @"\Users\Public\"
+| project Timestamp, DeviceId, DeviceName, FileName, FolderPath, SHA1, SHA256, InitiatingProcessFileName, InitiatingProcessCommandLine, ReportId
+| order by Timestamp desc
+
+
+// Query 7.9 [Tier 2]: Office and browser process file drops to staging directories
+// Classification: CustomDetection-Ready
+// What it catches: Office or browser processes writing executable or script files to writable paths.
+// MITRE ATT&CK: T1204.002, T1105
+// Tuning: Browser self-updaters may drop binaries; confirm the process path and signer.
+// ----------------------------------------------------------------------------
+DeviceFileEvents
+| where Timestamp >= ago(7d)
+| where ActionType in~ ("FileCreated", "FileModified")
+| where InitiatingProcessFileName in~ ("winword.exe", "excel.exe", "powerpnt.exe", "outlook.exe", "msedge.exe", "chrome.exe", "firefox.exe", "brave.exe", "opera.exe", "acrord32.exe")
+| where FileName matches regex @"(?i)\.(exe|dll|ps1|bat|cmd|vbs|vbe|js|jse|hta|scr|lnk|iso|img)$"
+| where FolderPath contains @"\Temp\" or FolderPath contains @"\AppData\" or FolderPath contains @"\ProgramData\" or FolderPath contains @"\Public\" or FolderPath contains @"\Downloads\"
+| project Timestamp, DeviceId, DeviceName, FileName, FolderPath, SHA256, SHA1, InitiatingProcessFileName, InitiatingProcessFolderPath, InitiatingProcessCommandLine, ReportId
+| order by Timestamp desc
+
+
+// Query 7.10 [Tier 3]: Dropped executable followed by execution
+// Classification: Hunting-Only
+// What it catches: An executable file creation and a later process launch sharing device, name, and hash.
+// MITRE ATT&CK: T1204.002, T1059
+// Tuning: Limit the lookback or raise the time window after reviewing normal installer behavior.
+// ----------------------------------------------------------------------------
+let StartTime = ago(7d);
+let drops = DeviceFileEvents
+    | where Timestamp >= StartTime
+    | where ActionType == "FileCreated"
+    | where FileName matches regex @"(?i)\.(exe|scr|msi|com|bat|cmd|ps1|vbs|js|hta)$"
+    | project DeviceId, DropTime = Timestamp, FileName, FolderPath, SHA1, SHA256, DropInitiator = InitiatingProcessFileName, DropReportId = ReportId;
+let launches = DeviceProcessEvents
+    | where Timestamp >= StartTime
+    | project DeviceId, FileName, SHA1, SHA256, ExecTime = Timestamp, ProcessCommandLine, AccountName, ExecInitiator = InitiatingProcessFileName, ExecReportId = ReportId;
+drops
+| join kind=inner launches on DeviceId, SHA1, FileName
+| where ExecTime >= DropTime and ExecTime <= DropTime + 30m
+| project DropTime, ExecTime, DeviceId, FileName, FolderPath, SHA1, SHA256, ProcessCommandLine, AccountName, DropInitiator, ExecInitiator, DropReportId, ExecReportId
+| order by ExecTime desc
+
+
+// Query 7.11 [Tier 3]: Internet-origin download followed by execution
+// Classification: Hunting-Only
+// What it catches: A file with internet origin metadata that is later launched as a process.
+// MITRE ATT&CK: T1105, T1204.002
+// Tuning: Browser update executables can match; inspect the origin URL and signer.
+// ----------------------------------------------------------------------------
+let StartTime = ago(7d);
+let downloads = DeviceFileEvents
+    | where Timestamp >= StartTime
+    | where isnotempty(FileOriginUrl) or isnotempty(FileOriginIP)
+    | project DeviceId, FileName, FolderPath, SHA256, DownloadTime = Timestamp, FileOriginUrl, FileOriginIP, DownloadInitiator = InitiatingProcessFileName, DownloadReportId = ReportId;
+let launches = DeviceProcessEvents
+    | where Timestamp >= StartTime
+    | project DeviceId, FileName, SHA256, ExecTime = Timestamp, ProcessCommandLine, AccountName, ExecInitiator = InitiatingProcessFileName, ExecReportId = ReportId;
+downloads
+| join kind=inner launches on DeviceId, FileName, SHA256
+| where ExecTime >= DownloadTime and ExecTime <= DownloadTime + 30m
+| project DownloadTime, ExecTime, DeviceId, FileName, FolderPath, FileOriginUrl, FileOriginIP, ProcessCommandLine, AccountName, DownloadInitiator, ExecInitiator, DownloadReportId, ExecReportId
+| order by ExecTime desc
+
+
+// Query 7.12 [Tier 3]: Rare executable file names and paths
+// Classification: Hunting-Only
+// What it catches: Executable drops whose file name and folder appear on two or fewer devices.
+// MITRE ATT&CK: T1105, T1036
+// Tuning: Lower the prevalence threshold for large fleets; exclude standard OS directories.
+// ----------------------------------------------------------------------------
+let StartTime = ago(7d);
+DeviceFileEvents
+| where Timestamp >= StartTime
+| where ActionType in~ ("FileCreated", "FileModified")
+| where FileName matches regex @"(?i)\.(exe|dll|scr|com|bat|cmd|ps1|vbs|js|hta|msi)$"
+| summarize Devices = dcount(DeviceId), Events = count(), FirstSeen = min(Timestamp), LastSeen = max(Timestamp), SampleProcess = take_any(InitiatingProcessFileName), SampleReportId = take_any(ReportId) by FileName, FolderPath
+| where Devices <= 2
+| order by Events desc
+
+
+// Query 7.13 [Tier 2]: Double-extension and disguised file names
+// Classification: CustomDetection-Ready
+// What it catches: Files using a document or archive extension followed by an executable or script extension.
+// MITRE ATT&CK: T1036.007
+// Tuning: Review user-created files before escalating; double extensions are uncommon in managed fleets.
+// ----------------------------------------------------------------------------
+DeviceFileEvents
+| where Timestamp >= ago(7d)
+| where ActionType in~ ("FileCreated", "FileModified", "FileRenamed")
+| where FileName matches regex @"(?i)\.(pdf|docx?|xlsx?|pptx?|txt|csv|jpe?g|png|gif|zip|rar|7z)\.(exe|scr|lnk|cmd|bat|com|pif|js|jse|vbs|vbe|hta|ps1)$"
+| project Timestamp, DeviceId, DeviceName, FileName, FolderPath, SHA1, SHA256, FileSize, FileOriginUrl, FileOriginIP, InitiatingProcessFileName, InitiatingProcessCommandLine, ReportId
+| order by Timestamp desc
+
+
+// Query 7.14 [Tier 2]: Script and executable drops in PerfLogs and ProgramData
+// Classification: CustomDetection-Ready
+// What it catches: Executable or script files created under PerfLogs or ProgramData.
+// MITRE ATT&CK: T1059, T1074.001
+// Tuning: Many legitimate services stage binaries in ProgramData; baseline vendor subfolders.
+// ----------------------------------------------------------------------------
+DeviceFileEvents
+| where Timestamp >= ago(7d)
+| where ActionType in~ ("FileCreated", "FileModified")
+| where FileName matches regex @"(?i)\.(exe|dll|ps1|bat|cmd|vbs|vbe|js|jse|hta|scr|msi)$"
+| where FolderPath contains @"\PerfLogs" or FolderPath contains @"\ProgramData\"
+| project Timestamp, DeviceId, DeviceName, FileName, FolderPath, SHA1, SHA256, FileSize, InitiatingProcessFileName, InitiatingProcessCommandLine, ReportId
+| order by Timestamp desc
+
+
+// Query 7.15 [Tier 4]: Sibling executable and archive drop on the same device
+// Classification: Hunting-Only
+// What it catches: An executable and an archive created in the same folder within fifteen minutes.
+// MITRE ATT&CK: T1074.001, T1105
+// Tuning: Confirm whether software installers or backup agents create paired files in your fleet.
+// ----------------------------------------------------------------------------
+let StartTime = ago(7d);
+let files = DeviceFileEvents
+    | where Timestamp >= StartTime
+    | where ActionType == "FileCreated"
+    | project DeviceId, DeviceName, FileName, FolderPath, EventTime = Timestamp, SHA256, InitiatingProcessFileName, ReportId;
+let exes = files
+    | where FileName matches regex @"(?i)\.(exe|scr|msi|bat|cmd|ps1|vbs|js|hta)$"
+    | project DeviceId, DeviceName, FolderPath, ExeTime = EventTime, ExeName = FileName, ExeProcess = InitiatingProcessFileName;
+let archives = files
+    | where FileName matches regex @"(?i)\.(zip|rar|7z|tar|gz|iso|img|vhdx?)$"
+    | project DeviceId, FolderPath, ArchiveTime = EventTime, ArchiveName = FileName;
+exes
+| join kind=inner archives on DeviceId, FolderPath
+| where ArchiveTime >= ExeTime and ArchiveTime <= ExeTime + 15m
+| project DeviceId, DeviceName, FolderPath, ExeName, ExeTime, ExeProcess, ArchiveName, ArchiveTime
+| order by ArchiveTime desc

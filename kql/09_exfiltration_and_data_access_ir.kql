@@ -1,0 +1,202 @@
+// ============================================================================
+// File: 09_exfiltration_and_data_access_ir.kql
+// Domain: Exfiltration, staging, and data access
+// Purpose: Exfiltration and data access incident response hunts for Microsoft
+//          Defender XDR Advanced Hunting.
+// Design rules:
+//   - Defender XDR Advanced Hunting tables only, per schema/xdr_tables.json.
+//   - Every query filters on Timestamp with ago() or a StartTime variable.
+//   - One query per block, two blank lines between blocks.
+//   - No containment actions, automatic response logic, or Sentinel tables.
+//   - CustomDetection-Ready queries use one table and no join or union.
+// Classification summary:
+//   CustomDetection-Ready: 8
+//   Hunting-Only: 5
+// Tier summary: T1=3, T2=6, T3=4
+// ============================================================================
+
+
+// Query 9.1 [Tier 1]: Archive creation by command-line tools
+// Classification: CustomDetection-Ready
+// What it catches: Process executions that create archives with common command-line utilities.
+// MITRE ATT&CK: T1560.001
+// Tuning: Backup and deployment jobs can create archives; exclude approved service accounts.
+// ----------------------------------------------------------------------------
+DeviceProcessEvents
+| where Timestamp >= ago(7d)
+| where FileName in~ ("rar.exe", "winrar.exe", "7z.exe", "7za.exe", "7zr.exe", "zip.exe", "tar.exe", "makecab.exe")
+    or ProcessCommandLine matches regex @"(?i)(compress-archive|tar\s+-c|zip\s+-r|7z\s+a\s|rar\s+a\s)"
+| project Timestamp, DeviceId, DeviceName, AccountName, FileName, ProcessCommandLine, InitiatingProcessFileName, InitiatingProcessCommandLine, SHA1, SHA256, ReportId
+| order by Timestamp desc
+
+
+// Query 9.2 [Tier 2]: Sensitive file paths copied or modified
+// Classification: CustomDetection-Ready
+// What it catches: Document files created or modified under sensitive business folders.
+// MITRE ATT&CK: T1005, T1074.001
+// Tuning: Replace the folder list with the organization's actual sensitive data paths.
+// ----------------------------------------------------------------------------
+DeviceFileEvents
+| where Timestamp >= ago(7d)
+| where ActionType in~ ("FileCreated", "FileModified")
+| where FolderPath contains @"\Finance" or FolderPath contains @"\Payroll" or FolderPath contains @"\HR" or FolderPath contains @"\Legal" or FolderPath contains @"\Contracts" or FolderPath contains @"\Confidential" or FolderPath contains @"\Backup" or FolderPath contains @"\Shares\"
+| where FileName matches regex @"(?i)\.(docx?|xlsx?|pptx?|pdf|txt|csv|zip|rar|7z|pst|ost|msg|mdb|accdb|sql|bak)$"
+| project Timestamp, DeviceId, DeviceName, FileName, FolderPath, FileSize, SHA1, SHA256, InitiatingProcessFileName, InitiatingProcessCommandLine, InitiatingProcessAccountName, ReportId
+| order by Timestamp desc
+
+
+// Query 9.3 [Tier 3]: Bulk file modification on a device
+// Classification: Hunting-Only
+// What it catches: A device modifying or renaming many distinct files across several folders in five minutes.
+// MITRE ATT&CK: T1074.001, T1560
+// Tuning: Raise the threshold for file servers and backup systems after baseline review.
+// ----------------------------------------------------------------------------
+DeviceFileEvents
+| where Timestamp >= ago(7d)
+| where ActionType in~ ("FileModified", "FileRenamed")
+| summarize Files = dcount(FileName), Folders = dcount(FolderPath), Events = count(), FirstSeen = min(Timestamp), LastSeen = max(Timestamp), SampleFiles = make_set(FileName, 20) by DeviceId, DeviceName, bin(Timestamp, 5m)
+| where Files >= 50 and Folders >= 3
+| order by Files desc
+
+
+// Query 9.4 [Tier 2]: Cloud storage bulk operations and response volume
+// Classification: Hunting-Only
+// What it catches: Storage accounts with high operation counts or large aggregate response volume.
+// MITRE ATT&CK: T1530, T1567.002
+// Tuning: Set volume thresholds against normal tenant storage usage.
+// ----------------------------------------------------------------------------
+CloudStorageAggregatedEvents
+| where Timestamp >= ago(7d)
+| summarize Events = count(), Operations = sum(OperationsCount), ReadOperations = sum(SuccessfulReadOperations), ResponseLength = sum(TotalResponseLength), FirstSeen = min(Timestamp), LastSeen = max(Timestamp), OperationSamples = make_set(OperationNamesList, 10) by StorageAccount, StorageContainer, StorageFileShare, ServiceType, AccountUpn, IpAddress
+| where ResponseLength >= 1073741824 or Operations >= 1000
+| order by ResponseLength desc
+
+
+// Query 9.5 [Tier 1]: Anonymous or unauthenticated cloud storage reads
+// Classification: CustomDetection-Ready
+// What it catches: Successful anonymous or failed anonymous lookup operations against cloud storage.
+// MITRE ATT&CK: T1530
+// Tuning: Public website content stored in blob containers can generate anonymous reads.
+// ----------------------------------------------------------------------------
+CloudStorageAggregatedEvents
+| where Timestamp >= ago(7d)
+| where AnonymousSuccessfulOperations > 0 or HasAnonymousResourceNotFoundFailures == true
+| project Timestamp, StorageAccount, StorageContainer, StorageFileShare, ServiceType, AccountUpn, AccountObjectId, IpAddress, UserAgentHeader, OperationNamesList, AnonymousSuccessfulOperations, HasAnonymousResourceNotFoundFailures, ReportId
+| order by Timestamp desc
+
+
+// Query 9.6 [Tier 1]: Cloud app sessions from anonymous proxies
+// Classification: CustomDetection-Ready
+// What it catches: Cloud application activity originating from a known anonymous proxy address.
+// MITRE ATT&CK: T1090, T1567
+// Tuning: Confirm proxy classification against corporate egress ranges.
+// ----------------------------------------------------------------------------
+CloudAppEvents
+| where Timestamp >= ago(7d)
+| where IsAnonymousProxy == true
+| project Timestamp, ActionType, Application, AccountObjectId, AccountDisplayName, IPAddress, CountryCode, City, Isp, UserAgent, ObjectName, ObjectType, ReportId
+| order by Timestamp desc
+
+
+// Query 9.7 [Tier 3]: Mass SharePoint, OneDrive, or Exchange access
+// Classification: Hunting-Only
+// What it catches: Accounts with repeated file downloads, accesses, or mail accesses in ten minutes.
+// MITRE ATT&CK: T1114, T1530, T1567.002
+// Tuning: Adjust the event threshold for heavy collaboration users and automation accounts.
+// ----------------------------------------------------------------------------
+CloudAppEvents
+| where Timestamp >= ago(7d)
+| where ActionType in~ ("FileDownloaded", "FileAccessed", "FileSyncDownloadedFull", "FileUploaded", "MailItemsAccessed", "Send")
+| summarize Events = count(), Objects = dcount(ObjectId), Applications = make_set(Application, 10), ObjectSamples = make_set(ObjectName, 10) by AccountObjectId, AccountDisplayName, bin(Timestamp, 10m)
+| where Events >= 25
+| order by Events desc
+
+
+// Query 9.8 [Tier 2]: Exfiltration tooling command lines
+// Classification: CustomDetection-Ready
+// What it catches: Command-line transfer tools and utilities used to move data off a host.
+// MITRE ATT&CK: T1041, T1567, T1105
+// Tuning: Administrative file transfer and package management can match; review the destination.
+// ----------------------------------------------------------------------------
+DeviceProcessEvents
+| where Timestamp >= ago(7d)
+| where FileName in~ ("rclone.exe", "mega.exe", "megacmd.exe", "scp.exe", "sftp.exe", "ftp.exe", "tftp.exe", "curl.exe", "wget.exe", "nc.exe", "ncat.exe")
+| where ProcessCommandLine matches regex @"(?i)(rclone|mega|scp|sftp|ftp|curl|wget|upload|--upload-file|put\s|copy\s|sync\s)"
+| project Timestamp, DeviceId, DeviceName, AccountName, FileName, ProcessCommandLine, InitiatingProcessFileName, InitiatingProcessCommandLine, SHA1, SHA256, ReportId
+| order by Timestamp desc
+
+
+// Query 9.9 [Tier 2]: Large file creation or modification
+// Classification: CustomDetection-Ready
+// What it catches: File events involving files of at least 100 MB.
+// MITRE ATT&CK: T1074.001, T1560
+// Tuning: Exclude known backup, media, and database file paths.
+// ----------------------------------------------------------------------------
+DeviceFileEvents
+| where Timestamp >= ago(7d)
+| where ActionType in~ ("FileCreated", "FileModified", "FileRenamed")
+| where FileSize >= 104857600
+| project Timestamp, DeviceId, DeviceName, FileName, FolderPath, FileSize, SHA1, SHA256, FileOriginUrl, FileOriginIP, InitiatingProcessFileName, InitiatingProcessCommandLine, InitiatingProcessAccountName, ReportId
+| order by FileSize desc
+
+
+// Query 9.10 [Tier 3]: Archive file followed by outbound network connection
+// Classification: Hunting-Only
+// What it catches: A large or archived file write followed by network activity from the same process.
+// MITRE ATT&CK: T1041, T1567, T1560
+// Tuning: Confirm whether the remote address is an approved backup or collaboration endpoint.
+// ----------------------------------------------------------------------------
+let StartTime = ago(7d);
+let archives = DeviceFileEvents
+    | where Timestamp >= StartTime
+    | where FileName matches regex @"(?i)\.(zip|rar|7z|tar|gz|tgz|cab|iso|img)$" or FileSize >= 52428800
+    | project DeviceId, DeviceName, FileName, FolderPath, FileSize, ArchiveTime = Timestamp, InitiatingProcessUniqueId, FileInitiator = InitiatingProcessFileName, FileReportId = ReportId;
+let net = DeviceNetworkEvents
+    | where Timestamp >= StartTime
+    | project DeviceId, NetworkTime = Timestamp, RemoteIP, RemotePort, RemoteUrl, Protocol, InitiatingProcessUniqueId, InitiatingProcessFileName, NetworkReportId = ReportId;
+archives
+| join kind=inner net on DeviceId, InitiatingProcessUniqueId
+| where NetworkTime >= ArchiveTime and NetworkTime <= ArchiveTime + 30m
+| project ArchiveTime, NetworkTime, DeviceId, DeviceName, FileName, FolderPath, FileSize, FileInitiator, RemoteIP, RemotePort, RemoteUrl, Protocol, InitiatingProcessFileName, FileReportId, NetworkReportId
+| order by NetworkTime desc
+
+
+// Query 9.11 [Tier 3]: Graph API bulk access or large responses
+// Classification: Hunting-Only
+// What it catches: Applications or accounts with many Graph requests or large response volume.
+// MITRE ATT&CK: T1114, T1530, T1567
+// Tuning: Raise the request and response thresholds for approved automation accounts.
+// ----------------------------------------------------------------------------
+GraphAPIAuditEvents
+| where Timestamp >= ago(7d)
+| where ResponseStatusCode == "200"
+| summarize Requests = count(), TotalResponse = sum(ResponseSize), UniqueUris = dcount(RequestUri), Scopes = make_set(Scopes, 10), FirstSeen = min(Timestamp), LastSeen = max(Timestamp) by AccountObjectId, ApplicationId, IpAddress
+| where TotalResponse >= 50000000 or Requests >= 500
+| order by TotalResponse desc
+
+
+// Query 9.12 [Tier 2]: Copy utilities targeting sensitive paths
+// Classification: CustomDetection-Ready
+// What it catches: Command-line copy tools referencing sensitive folders or user profile paths.
+// MITRE ATT&CK: T1005, T1074.001, T1114
+// Tuning: Replace the path list with the organization's sensitive data locations.
+// ----------------------------------------------------------------------------
+DeviceProcessEvents
+| where Timestamp >= ago(7d)
+| where FileName in~ ("robocopy.exe", "xcopy.exe", "copy.exe", "esentutl.exe", "expand.exe", "makecab.exe")
+| where ProcessCommandLine matches regex @"(?i)(finance|payroll|legal|contracts|confidential|backup|shares|documents|desktop|\\users\\|\\hr\\)"
+| project Timestamp, DeviceId, DeviceName, AccountName, FileName, ProcessCommandLine, InitiatingProcessFileName, InitiatingProcessCommandLine, SHA1, SHA256, ReportId
+| order by Timestamp desc
+
+
+// Query 9.13 [Tier 2]: Outbound connections to personal cloud storage hosts
+// Classification: CustomDetection-Ready
+// What it catches: Processes connecting to common consumer file sharing or cloud storage domains.
+// MITRE ATT&CK: T1567.002
+// Tuning: Exclude sanctioned tenants and approved business file sharing domains.
+// ----------------------------------------------------------------------------
+DeviceNetworkEvents
+| where Timestamp >= ago(7d)
+| where RemoteUrl contains "drive.google.com" or RemoteUrl contains "dropbox.com" or RemoteUrl contains "onedrive.live.com" or RemoteUrl contains "mega.nz" or RemoteUrl contains "wetransfer.com" or RemoteUrl contains "box.com" or RemoteUrl contains "pcloud.com" or RemoteUrl contains "icedrive.net"
+| project Timestamp, DeviceId, DeviceName, RemoteUrl, RemoteIP, RemotePort, Protocol, InitiatingProcessFileName, InitiatingProcessCommandLine, InitiatingProcessAccountName, ReportId
+| order by Timestamp desc

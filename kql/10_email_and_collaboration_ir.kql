@@ -1,0 +1,314 @@
+// ============================================================================
+// File: 10_email_and_collaboration_ir.kql
+// Domain: Email and collaboration (Exchange Online, Teams)
+// Purpose: Phishing, BEC, mailbox rule, Teams, and click incident response
+//          hunts for Microsoft Defender XDR Advanced Hunting.
+// Design rules:
+//   - Defender XDR Advanced Hunting tables only, per schema/xdr_tables.json.
+//   - Every query filters on Timestamp with ago() or a StartTime variable.
+//   - One query per block, two blank lines between blocks.
+//   - No containment actions, automatic response logic, or Sentinel tables.
+//   - Message bodies are not exposed; message recipients are only visible as
+//     RecipientDetails and are not treated as parsed address lists.
+// Classification summary:
+//   CustomDetection-Ready: 11
+//   Hunting-Only: 6
+// Tier summary: T1=1, T2=11, T3=4, T4=1
+// ============================================================================
+
+
+// Query 10.1 [Tier 1]: Inbound email with high-risk attachment file types
+// Classification: CustomDetection-Ready
+// What it catches: Emails carrying executable, script, shortcut, disk image, or macro attachment types.
+// MITRE ATT&CK: T1566.001, T1204.002
+// Tuning: Remove document types used by approved business workflows after review.
+// ----------------------------------------------------------------------------
+EmailAttachmentInfo
+| where Timestamp >= ago(7d)
+| where FileExtension in~ ("exe", "dll", "scr", "scf", "js", "jse", "vbs", "vbe", "wsf", "wsh", "hta", "ps1", "bat", "cmd", "com", "lnk", "iso", "img", "vhd", "vhdx", "msi", "msp", "xll", "docm", "dotm", "xlsm", "xltm", "pptm", "potm", "onetoc2", "chm", "cpl", "jar", "reg", "url")
+| project Timestamp, NetworkMessageId, ReportId, SenderFromAddress, RecipientEmailAddress, FileName, FileExtension, FileSize, SHA256, ThreatTypes, ThreatNames, DetectionMethods
+| order by Timestamp desc
+
+
+// Query 10.2 [Tier 2]: Malicious attachment hashes with sender and delivery context
+// Classification: CustomDetection-Ready
+// What it catches: Attachment hashes with a malware or phishing verdict, grouped by hash and extension.
+// MITRE ATT&CK: T1566.001, T1204.002
+// Tuning: Review hashes seen once before blocking; the summarize view collapses campaign volume.
+// ----------------------------------------------------------------------------
+EmailAttachmentInfo
+| where Timestamp >= ago(30d)
+| where isnotempty(ThreatTypes) or isnotempty(ThreatNames)
+| summarize Timestamp = max(Timestamp), Attachments = count(), Senders = dcount(SenderFromAddress), Recipients = dcount(RecipientEmailAddress), Extensions = make_set(FileExtension, 5), FileNames = make_set(FileName, 5), ThreatTypes = make_set(ThreatTypes, 5), ThreatNames = make_set(ThreatNames, 5), Methods = make_set(DetectionMethods, 5), FirstSeen = min(Timestamp), LastSeen = max(Timestamp) by SHA256
+| order by Attachments desc
+
+
+// Query 10.3 [Tier 2]: Email URLs with a phishing or malware verdict
+// Classification: CustomDetection-Ready
+// What it catches: URLs in email with a threat verdict, grouped by URL and URL domain.
+// MITRE ATT&CK: T1566.002, T1204.001
+// Tuning: Shortened and redirector URLs can collapse many final destinations into one domain.
+// ----------------------------------------------------------------------------
+EmailUrlInfo
+| where Timestamp >= ago(7d)
+| where isnotempty(ThreatTypes)
+| summarize Timestamp = max(Timestamp), UrlHits = count(), Emails = dcount(NetworkMessageId), Locations = make_set(UrlLocation, 5), ReportIds = make_set(ReportId, 3), FirstSeen = min(Timestamp), LastSeen = max(Timestamp) by Url, UrlDomain, ThreatTypes
+| order by Emails desc, FirstSeen desc
+
+
+// Query 10.4 [Tier 2]: Safe Links clicks on threat URLs or clicked-through warnings
+// Classification: CustomDetection-Ready
+// What it catches: User clicks on URLs with a threat verdict and clicks that bypassed the warning page.
+// MITRE ATT&CK: T1566.002, T1204.001
+// Tuning: Allowed clicks may be benign redirects; verify the click action before escalation.
+// ----------------------------------------------------------------------------
+UrlClickEvents
+| where Timestamp >= ago(7d)
+| where isnotempty(ThreatTypes) or IsClickedThrough == true
+| summarize Timestamp = max(Timestamp), Clicks = count(), Users = dcount(AccountUpn), Sources = make_set(Workload, 5), Actions = make_set(ActionType, 5), ReportIds = make_set(ReportId, 3), FirstClick = min(Timestamp), LastClick = max(Timestamp) by Url, ThreatTypes
+| order by Clicks desc
+
+
+// Query 10.5 [Tier 3]: Phishing verdict with post-delivery actions and URL clicks
+// Classification: Hunting-Only
+// What it catches: Inbound phishing emails joined to remediation actions and user click records.
+// MITRE ATT&CK: T1566.002, T1078
+// Tuning: Correlate the same NetworkMessageId; clicks without a message ID may come from other workloads.
+// ----------------------------------------------------------------------------
+let StartTime = ago(7d);
+let phish = EmailEvents
+    | where Timestamp >= StartTime
+    | where EmailDirection =~ "Inbound"
+    | where ThreatTypes has "Phish" or ThreatNames has "Phish"
+    | project MailTime = Timestamp, NetworkMessageId, InternetMessageId, SenderFromAddress, SenderFromDomain, SenderIPv4, RecipientEmailAddress, Subject, DeliveryAction, DeliveryLocation, ThreatTypes, ThreatNames, ConfidenceLevel, AuthenticationDetails, IsFirstContact, ReportId;
+let actions = EmailPostDeliveryEvents
+    | where Timestamp >= StartTime
+    | project NetworkMessageId, PostDeliveryTime = Timestamp, Action, ActionType, ActionTrigger, ActionResult, PostDeliveryLocation = DeliveryLocation, ApproverUpn, PostReportId = ReportId;
+let clicks = UrlClickEvents
+    | where Timestamp >= StartTime
+    | project NetworkMessageId, ClickTime = Timestamp, ClickUrl = Url, AccountUpn, ClickIP = IPAddress, ClickAction = ActionType, IsClickedThrough, ClickThreatTypes = ThreatTypes, Workload, ClickReportId = ReportId;
+phish
+| join kind=leftouter actions on NetworkMessageId
+| join kind=leftouter clicks on NetworkMessageId
+| project MailTime, PostDeliveryTime, ClickTime, NetworkMessageId, InternetMessageId, SenderFromAddress, SenderFromDomain, SenderIPv4, RecipientEmailAddress, Subject, DeliveryAction, DeliveryLocation, ThreatTypes, ThreatNames, ConfidenceLevel, AuthenticationDetails, IsFirstContact, Action, ActionType, ActionTrigger, ActionResult, PostDeliveryLocation, ApproverUpn, ClickUrl, AccountUpn, ClickIP, ClickAction, IsClickedThrough, ClickThreatTypes, Workload
+| order by MailTime desc
+
+
+// Query 10.6 [Tier 2]: First-contact inbound senders mailing several internal recipients
+// Classification: CustomDetection-Ready
+// What it catches: External senders new to the tenant that email multiple recipients in a burst.
+// MITRE ATT&CK: T1566.001, T1585.002
+// Tuning: Raise thresholds for marketing senders and distribution list expansion.
+// ----------------------------------------------------------------------------
+EmailEvents
+| where Timestamp >= ago(7d)
+| where EmailDirection =~ "Inbound" and IsFirstContact == 1
+| summarize Timestamp = max(Timestamp), Messages = count(), Recipients = dcount(RecipientEmailAddress), Domains = dcount(RecipientDomain), Subjects = make_set(Subject, 5), ThreatTypes = make_set(ThreatTypes, 5), AuthDetails = make_set(AuthenticationDetails, 3), FirstSeen = min(Timestamp), LastSeen = max(Timestamp) by SenderFromAddress, SenderFromDomain, SenderIPv4
+| where Messages >= 5 and Recipients >= 3
+| order by Messages desc
+
+
+// Query 10.7 [Tier 2]: Inbound sender with a From header and MAIL FROM domain mismatch
+// Classification: CustomDetection-Ready
+// What it catches: Inbound mail where the visible From domain differs from the envelope sender domain.
+// MITRE ATT&CK: T1656, T1566.001
+// Tuning: Some mailing lists and relays rewrite the envelope sender; confirm with DMARC and SPF results.
+// ----------------------------------------------------------------------------
+EmailEvents
+| where Timestamp >= ago(7d)
+| where EmailDirection =~ "Inbound"
+| where isnotempty(SenderFromDomain) and isnotempty(SenderMailFromDomain) and SenderFromDomain != SenderMailFromDomain
+| summarize Timestamp = max(Timestamp), Messages = count(), Recipients = dcount(RecipientEmailAddress), SenderIPs = make_set(SenderIPv4, 5), Subjects = make_set(Subject, 3), AuthDetails = make_set(AuthenticationDetails, 3), FirstSeen = min(Timestamp), LastSeen = max(Timestamp) by SenderFromAddress, SenderFromDomain, SenderMailFromAddress, SenderMailFromDomain
+| order by Messages desc
+
+
+// Query 10.8 [Tier 2]: External reply or forwarding pattern with failed authentication or first contact
+// Classification: CustomDetection-Ready
+// What it catches: Inbound reply or forward subjects from external senders with weak authentication, first contact, or forwarding metadata.
+// MITRE ATT&CK: T1566.001, T1534
+// Tuning: Mailing list traffic and shared mailboxes can produce RE and FW traffic; exclude known senders.
+// ----------------------------------------------------------------------------
+EmailEvents
+| where Timestamp >= ago(14d)
+| where EmailDirection =~ "Inbound"
+| where Subject startswith "re:" or Subject startswith "fw:" or Subject startswith "fwd:" or isnotempty(ForwardingInformation) or isnotempty(ExchangeTransportRule)
+| where AuthenticationDetails has "fail" or IsFirstContact == 1 or isnotempty(ForwardingInformation) or isnotempty(ExchangeTransportRule)
+| summarize Timestamp = max(Timestamp), Messages = count(), Recipients = dcount(RecipientEmailAddress), Subjects = make_set(Subject, 5), Forwarding = make_set(ForwardingInformation, 3), TransportRules = make_set(ExchangeTransportRule, 3), AuthDetails = make_set(AuthenticationDetails, 3), FirstSeen = min(Timestamp), LastSeen = max(Timestamp) by SenderFromAddress, SenderFromDomain, SenderMailFromDomain
+| order by Messages desc
+
+
+// Query 10.9 [Tier 2]: Inbox rule creation or mailbox forwarding activity in cloud audit events
+// Classification: Hunting-Only
+// What it catches: Audit events for inbox rules, transport rules, or mailbox forwarding settings.
+// MITRE ATT&CK: T1098.002, T1564.008
+// Tuning: Admin change windows and approved mail flow tools may create rules; verify the account. Action and RawEventData field names are tenant and connector dependent; run the 30-day tenant ActionType probe and pin exact action values with in~ before converting to CustomDetection-Ready.
+// ----------------------------------------------------------------------------
+CloudAppEvents
+| where Timestamp >= ago(30d)
+| where ActionType contains "InboxRule" or ActivityType contains "InboxRule" or ActionType contains "TransportRule" or (ActionType contains "Mailbox" and (RawEventData contains "ForwardTo" or RawEventData contains "ForwardAsAttachmentTo" or RawEventData contains "RedirectTo" or RawEventData contains "DeliverToMailboxAndForward"))
+| project Timestamp, ActionType, ActivityType, AccountObjectId, AccountDisplayName, IPAddress, CountryCode, ObjectName, ObjectType, RawEventData, ReportId
+| order by Timestamp desc
+
+
+// Query 10.10 [Tier 2]: Compromised account outbound send burst
+// Classification: CustomDetection-Ready
+// What it catches: A sender account that delivers many outbound emails to many recipients within one hour.
+// MITRE ATT&CK: T1564.008, T1078.004
+// Tuning: Exclude approved bulk senders, scanning services, and notification mailboxes.
+// ----------------------------------------------------------------------------
+EmailEvents
+| where Timestamp >= ago(1d)
+| where EmailDirection =~ "Outbound" and DeliveryAction in~ ("Delivered", "Junked")
+| extend HourBucket = bin(Timestamp, 1h)
+| summarize Timestamp = max(Timestamp), Messages = count(), Recipients = dcount(RecipientEmailAddress), RecipientDomains = dcount(RecipientDomain), Subjects = make_set(Subject, 5), ThreatTypes = make_set(ThreatTypes, 5), FirstSeen = min(Timestamp), LastSeen = max(Timestamp) by SenderFromAddress, SenderFromDomain, SenderIPv4, HourBucket
+| where Messages >= 25 and Recipients >= 15
+| order by Messages desc
+
+
+// Query 10.11 [Tier 2]: Mass email delivered to many internal recipients
+// Classification: CustomDetection-Ready
+// What it catches: A sender delivering one email to fifty or more internal recipients.
+// MITRE ATT&CK: T1566.001, T1534
+// Tuning: Distribution list expansion can inflate recipient counts; review the list name.
+// ----------------------------------------------------------------------------
+EmailEvents
+| where Timestamp >= ago(1d)
+| where EmailDirection in~ ("Inbound", "Intra-org")
+| where DeliveryAction =~ "Delivered"
+| summarize Timestamp = max(Timestamp), Messages = count(), Recipients = dcount(RecipientEmailAddress), Domains = dcount(RecipientDomain), DLs = dcount(DistributionList), Subjects = make_set(Subject, 3), ThreatTypes = make_set(ThreatTypes, 3), FirstSeen = min(Timestamp), LastSeen = max(Timestamp) by SenderFromAddress, SenderFromDomain, SenderIPv4
+| where Recipients >= 50
+| order by Recipients desc
+
+
+// Query 10.12 [Tier 2]: Teams message URLs with a threat verdict
+// Classification: CustomDetection-Ready
+// What it catches: URLs shared in Teams messages that carry a phishing or malware verdict.
+// MITRE ATT&CK: T1566.002, T1204.001
+// Tuning: Message bodies are not exposed in MessageEvents; review links that appear in external threads.
+// ----------------------------------------------------------------------------
+MessageUrlInfo
+| where Timestamp >= ago(7d)
+| where isnotempty(ThreatTypes)
+| summarize Timestamp = max(Timestamp), UrlHits = count(), Messages = dcount(TeamsMessageId), ReportIds = make_set(ReportId, 3), FirstSeen = min(Timestamp), LastSeen = max(Timestamp) by Url, UrlDomain, ThreatTypes
+| order by Messages desc
+
+
+// Query 10.13 [Tier 3]: Teams malicious URL with sender, thread, and remediation context
+// Classification: Hunting-Only
+// What it catches: Teams messages with threat URLs joined to message metadata and post-delivery actions.
+// MITRE ATT&CK: T1566.002, T1204.001
+// Tuning: MessageEvents recipient data is an array; inspect RecipientDetails instead of parsing individual rows.
+// ----------------------------------------------------------------------------
+let StartTime = ago(7d);
+let badUrls = MessageUrlInfo
+    | where Timestamp >= StartTime
+    | where isnotempty(ThreatTypes)
+    | project TeamsMessageId, Url, UrlDomain, UrlThreatTypes = ThreatTypes, UrlSeen = Timestamp;
+let messages = MessageEvents
+    | where Timestamp >= StartTime
+    | project TeamsMessageId, MessageTime = Timestamp, SenderEmailAddress, SenderDisplayName, SenderType, GroupName, ThreadId, IsExternalThread, MessageSubject, DeliveryAction, DeliveryLocation, MessageThreatTypes = ThreatTypes, RecipientDetails, ReportId;
+let remediation = MessagePostDeliveryEvents
+    | where Timestamp >= StartTime
+    | project TeamsMessageId, ActionTime = Timestamp, Action, ActionType, ActionTrigger, ActionResult, LatestDeliveryLocation, RemediationThreatTypes = ThreatTypes, RemediationReportId = ReportId;
+badUrls
+| join kind=inner messages on TeamsMessageId
+| join kind=leftouter remediation on TeamsMessageId
+| project UrlSeen, MessageTime, ActionTime, TeamsMessageId, TeamOrGroup = GroupName, ThreadId, SenderEmailAddress, SenderDisplayName, SenderType, IsExternalThread, MessageSubject, Url, UrlDomain, UrlThreatTypes, MessageThreatTypes, DeliveryAction, DeliveryLocation, Action, ActionType, ActionTrigger, ActionResult, LatestDeliveryLocation
+| order by MessageTime desc
+
+
+// Query 10.14 [Tier 4]: Threat URL click followed by matching host traffic and suspicious endpoint process
+// Classification: Hunting-Only
+// What it catches: A user click on a threat or clicked-through URL followed within 30 minutes by host traffic and a suspicious browser or Office child process for the same account.
+// MITRE ATT&CK: T1566.002, T1204.001, T1204.002
+// Tuning: Defender does not log form-field credential entry; use host traffic and post-click process activity as the endpoint signal.
+// ----------------------------------------------------------------------------
+let StartTime = ago(2d);
+let clicks = UrlClickEvents
+    | where Timestamp >= StartTime
+    | where isnotempty(ThreatTypes) or IsClickedThrough == true
+    | extend ClickHost = tolower(tostring(parse_url(Url).Host))
+    | where isnotempty(ClickHost)
+    | project ClickTime = Timestamp, ClickHost, ClickUrl = Url, AccountUpn, ClickIP = IPAddress, ClickAction = ActionType, ClickThreatTypes = ThreatTypes, NetworkMessageId, Workload, ClickReportId = ReportId;
+let net = DeviceNetworkEvents
+    | where Timestamp >= StartTime
+    | extend ParsedHost = tolower(tostring(parse_url(RemoteUrl).Host))
+    | extend NetHost = iff(isempty(ParsedHost), tolower(RemoteUrl), ParsedHost)
+    | where isnotempty(NetHost)
+    | project NetTime = Timestamp, DeviceId, DeviceName, NetAccountUpn = InitiatingProcessAccountUpn, NetHost, NetRemoteIP = RemoteIP, NetRemotePort = RemotePort, NetRemoteUrl = RemoteUrl, NetAction = ActionType, NetProcess = InitiatingProcessFileName, NetCommandLine = InitiatingProcessCommandLine, NetReportId = ReportId;
+let procs = DeviceProcessEvents
+    | where Timestamp >= StartTime
+    | project ProcTime = Timestamp, DeviceId, ProcAccountUpn = AccountUpn, ProcFileName = FileName, ProcCommandLine = ProcessCommandLine, ProcParent = InitiatingProcessFileName, ProcParentCommandLine = InitiatingProcessCommandLine, ProcReportId = ReportId;
+clicks
+| join kind=inner net on $left.ClickHost == $right.NetHost and $left.AccountUpn == $right.NetAccountUpn
+| where NetTime >= ClickTime and NetTime <= ClickTime + 30m
+| project ClickTime, ClickHost, ClickUrl, AccountUpn, ClickIP, ClickAction, ClickThreatTypes, NetworkMessageId, Workload, ClickReportId, NetTime, DeviceId, DeviceName, NetAccountUpn, NetHost, NetRemoteIP, NetRemotePort, NetRemoteUrl, NetAction, NetProcess, NetCommandLine, NetReportId
+| join kind=inner procs on $left.DeviceId == $right.DeviceId and $left.AccountUpn == $right.ProcAccountUpn
+| where ProcTime >= ClickTime and ProcTime <= ClickTime + 30m
+| where ProcParent in~ ("msedge.exe", "chrome.exe", "firefox.exe", "iexplore.exe", "outlook.exe", "teams.exe") or ProcFileName in~ ("cmd.exe", "powershell.exe", "pwsh.exe", "mshta.exe", "wscript.exe", "cscript.exe", "rundll32.exe", "regsvr32.exe", "certutil.exe", "bitsadmin.exe")
+| project ClickTime, ClickHost, ClickUrl, AccountUpn, ClickIP, ClickThreatTypes, Workload, NetTime, DeviceName, NetRemoteIP, NetRemotePort, NetRemoteUrl, NetAction, NetProcess, NetCommandLine, ProcTime, ProcFileName, ProcCommandLine, ProcParent, ProcParentCommandLine
+| order by ClickTime desc
+
+
+// Query 10.15 [Tier 3]: Inbound sender domain and IP prevalence outliers
+// Classification: Hunting-Only
+// What it catches: Inbound mail from sender domains or IPs with very low message volume in the last 30 days.
+// MITRE ATT&CK: T1585.002, T1583.001
+// Tuning: Adjust the low-volume threshold for tenant size and invalidate known bulk senders.
+// ----------------------------------------------------------------------------
+let StartTime = ago(30d);
+let domainStats = EmailEvents
+    | where Timestamp >= StartTime
+    | where EmailDirection =~ "Inbound"
+    | summarize DomainMessages = count(), DomainRecipients = dcount(RecipientEmailAddress), DomainSenders = dcount(SenderFromAddress), DomainFirstSeen = min(Timestamp), DomainLastSeen = max(Timestamp) by SenderFromDomain;
+let ipStats = EmailEvents
+    | where Timestamp >= StartTime
+    | where EmailDirection =~ "Inbound"
+    | summarize IPMessages = count(), IPDomains = dcount(SenderFromDomain) by SenderIPv4;
+EmailEvents
+| where Timestamp >= StartTime
+| where EmailDirection =~ "Inbound"
+| join kind=inner domainStats on SenderFromDomain
+| join kind=inner ipStats on SenderIPv4
+| where DomainMessages <= 10 or IPMessages <= 10
+| summarize Messages = count(), Recipients = dcount(RecipientEmailAddress), ThreatTypes = make_set(ThreatTypes, 5), AuthDetails = make_set(AuthenticationDetails, 3), DomainVolume = max(DomainMessages), IPVolume = max(IPMessages), FirstSeen = min(Timestamp), LastSeen = max(Timestamp) by SenderFromAddress, SenderFromDomain, SenderIPv4
+| order by Messages desc
+
+
+// Query 10.16 [Tier 3]: Email attachment hash observed and executed on an endpoint
+// Classification: Hunting-Only
+// What it catches: Email attachment hashes joined to endpoint file events and process execution on the same device.
+// MITRE ATT&CK: T1566.001, T1204.002
+// Tuning: Inner joins keep only hashes observed on endpoints; left join on processes shows file-only deliveries.
+// ----------------------------------------------------------------------------
+let StartTime = ago(7d);
+let attachments = EmailAttachmentInfo
+    | where Timestamp >= StartTime
+    | where isnotempty(SHA256)
+    | project MailTime = Timestamp, NetworkMessageId, SenderFromAddress, RecipientEmailAddress, AttachmentFileName = FileName, FileExtension, SHA256, AttachmentThreatTypes = ThreatTypes, AttachmentThreatNames = ThreatNames;
+let files = DeviceFileEvents
+    | where Timestamp >= StartTime
+    | where isnotempty(SHA256)
+    | project FileTime = Timestamp, DeviceId, DeviceName, DroppedFileName = FileName, FolderPath, SHA256, FileAction = ActionType, FileInitiatingProcessFileName = InitiatingProcessFileName, FileInitiatingProcessCommandLine = InitiatingProcessCommandLine, FileInitiatingProcessAccountUpn = InitiatingProcessAccountUpn;
+let procs = DeviceProcessEvents
+    | where Timestamp >= StartTime
+    | where isnotempty(SHA256)
+    | project ProcTime = Timestamp, DeviceId, ProcFileName = FileName, ProcFolderPath = FolderPath, SHA256, ProcCommandLine = ProcessCommandLine, ProcAccountUpn = AccountUpn, ProcInitiatingProcessFileName = InitiatingProcessFileName;
+attachments
+| join kind=inner files on SHA256
+| join kind=leftouter procs on $left.SHA256 == $right.SHA256 and $left.DeviceId == $right.DeviceId
+| project MailTime, FileTime, ProcTime, ExecutionState = iff(isnull(ProcTime), "file-only", "process-executed"), NetworkMessageId, SenderFromAddress, RecipientEmailAddress, AttachmentFileName, FileExtension, SHA256, AttachmentThreatTypes, AttachmentThreatNames, DeviceId, DeviceName, DroppedFileName, FolderPath, FileAction, FileInitiatingProcessFileName, FileInitiatingProcessCommandLine, FileInitiatingProcessAccountUpn, ProcFileName, ProcFolderPath, ProcCommandLine, ProcAccountUpn, ProcInitiatingProcessFileName
+| order by MailTime desc, FileTime desc
+
+
+// Query 10.17 [Tier 2]: Teams message post-delivery actions on threat messages
+// Classification: CustomDetection-Ready
+// What it catches: Remediation actions applied to Teams messages that carried a threat verdict.
+// MITRE ATT&CK: T1566.002, T1564.008
+// Tuning: Confirm Action and ActionType values against Teams remediation history in your tenant.
+// ----------------------------------------------------------------------------
+MessagePostDeliveryEvents
+| where Timestamp >= ago(14d)
+| where isnotempty(ThreatTypes)
+| project Timestamp, TeamsMessageId, ReportId, Action, ActionType, ActionTrigger, ActionResult, SenderEmailAddress, RecipientDetails, ThreatTypes, ConfidenceLevel, DetectionMethods, LatestDeliveryLocation, IsExternalThread, SafetyTip
+| order by Timestamp desc

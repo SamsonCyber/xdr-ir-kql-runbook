@@ -1,0 +1,393 @@
+// ============================================================================
+// File: 15_ioc_hunting_and_prevalence_ir.kql
+// Domain: IOC hunting, hash prevalence, and first-seen analysis
+// Purpose: Hunt indicators and measure how common they are in the tenant.
+//          Covers hash prevalence, rare hashes, file-name prevalence, IP and
+//          URL prevalence, first-seen hashes and network entities, IOC list
+//          hunting with let sets, IOC plus rare-process correlation, image load
+//          prevalence, and prevalence by device or account.
+// Design:  Every indicator is a clearly marked placeholder that is safe to run
+//          unchanged: example.invalid, the 203.0.113.0/24 TEST-NET-3 range, and
+//          all-zero hashes. Replace the let values before real hunting. Summary
+//          and prevalence queries are Hunting-Only. The two single-table
+//          indicator list queries are CustomDetection-Ready.
+// Classification summary: 2 CustomDetection-Ready, 15 Hunting-Only.
+// Tier mix: 2 x Tier 1, 8 x Tier 2, 6 x Tier 3, 1 x Tier 4.
+// Query map: 15.1 hash prevalence, 15.2 rare hashes, 15.3 file-name
+//          prevalence, 15.4 rare file names, 15.5 remote IP prevalence, 15.6
+//          rare remote IP, 15.7 remote domain prevalence, 15.8 remote URL
+//          prevalence, 15.9 rare remote URL, 15.10 first-seen hash, 15.11
+//          first-seen IP or domain, 15.12 hash IOC list, 15.13 network IOC
+//          list, 15.14 multi-table IOC sweep, 15.15 image load prevalence,
+//          15.16 IOC plus rare process and network, 15.17 device and account
+//          prevalence.
+// Tables: DeviceProcessEvents, DeviceFileEvents, DeviceImageLoadEvents,
+//         DeviceNetworkEvents, DeviceInfo, DeviceEvents.
+// ============================================================================
+
+
+// ----------------------------------------------------------------------------
+// Query 15.1 [Tier 2]: Tenant SHA-256 prevalence across process executions
+// Classification: Hunting-Only
+// What it catches: SHA-256 hashes ranked by device count, execution count, and first and last seen times.
+// MITRE ATT&CK: N/A (triage)
+// Tuning: Order by DeviceCount ascending after the first pass to find rare binaries.
+// ----------------------------------------------------------------------------
+let StartTime = ago(30d);
+let fleetCount = toscalar(DeviceInfo
+| where Timestamp >= StartTime
+| summarize dcount(DeviceId));
+DeviceProcessEvents
+| where Timestamp >= StartTime
+| where isnotempty(SHA256)
+| summarize DeviceCount = dcount(DeviceId), ExecutionCount = count(), FirstSeen = min(Timestamp), LastSeen = max(Timestamp), Names = make_set(FileName, 5) by SHA256
+| extend FleetDevices = fleetCount
+| order by DeviceCount desc
+
+
+// ----------------------------------------------------------------------------
+// Query 15.2 [Tier 3]: Rare or single-host SHA-256 hashes with execution detail
+// Classification: Hunting-Only
+// What it catches: Process executions whose SHA-256 appears on two devices or fewer in the tenant.
+// MITRE ATT&CK: T1204.002
+// Tuning: Widen the DeviceCount threshold for larger fleets. Hash reuse across paths is expected for signed binaries.
+// ----------------------------------------------------------------------------
+let StartTime = ago(30d);
+let hashPrevalence = DeviceProcessEvents
+| where Timestamp >= StartTime
+| where isnotempty(SHA256)
+| summarize DeviceCount = dcount(DeviceId) by SHA256;
+let rareHashes = hashPrevalence
+| where DeviceCount <= 2;
+DeviceProcessEvents
+| where Timestamp >= StartTime
+| where isnotempty(SHA256)
+| join kind=inner rareHashes on SHA256
+| project Timestamp, DeviceId, DeviceName, AccountName, FileName, FolderPath, SHA256, ProcessCommandLine, InitiatingProcessFileName, DeviceCount
+| order by Timestamp desc
+
+
+// ----------------------------------------------------------------------------
+// Query 15.3 [Tier 2]: File-name prevalence across the fleet
+// Classification: Hunting-Only
+// What it catches: Process file names ranked by device count, execution count, and distinct hashes.
+// MITRE ATT&CK: N/A (triage)
+// Tuning: Compare Hashes to DeviceCount to spot one binary name running many different hashes.
+// ----------------------------------------------------------------------------
+let StartTime = ago(30d);
+DeviceProcessEvents
+| where Timestamp >= StartTime
+| summarize DeviceCount = dcount(DeviceId), ProcessCount = count(), FirstSeen = min(Timestamp), LastSeen = max(Timestamp), Hashes = dcount(SHA256) by FileName
+| order by DeviceCount desc
+| take 200
+
+
+// ----------------------------------------------------------------------------
+// Query 15.4 [Tier 3]: Rare file names with execution detail
+// Classification: Hunting-Only
+// What it catches: Process executions whose file name appears on two devices or fewer in the tenant.
+// MITRE ATT&CK: T1204.002
+// Tuning: File names alone are weaker than hashes. Use with 15.2 for confirmation.
+// ----------------------------------------------------------------------------
+let StartTime = ago(30d);
+let namePrevalence = DeviceProcessEvents
+| where Timestamp >= StartTime
+| summarize DeviceCount = dcount(DeviceId) by FileName;
+let rareNames = namePrevalence
+| where DeviceCount <= 2;
+DeviceProcessEvents
+| where Timestamp >= StartTime
+| join kind=inner rareNames on FileName
+| project Timestamp, DeviceId, DeviceName, AccountName, FileName, FolderPath, SHA256, ProcessCommandLine, InitiatingProcessFileName, DeviceCount
+| order by Timestamp desc
+| take 500
+
+
+// ----------------------------------------------------------------------------
+// Query 15.5 [Tier 2]: Remote IP prevalence for public destinations
+// Classification: Hunting-Only
+// What it catches: Public remote IPs ranked by device count and connection count, using the sensor Public classification.
+// MITRE ATT&CK: N/A (triage)
+// Tuning: RemoteIPType == Public excludes private and link-local ranges. Extend exclusions to match your internal address plan.
+// ----------------------------------------------------------------------------
+let StartTime = ago(30d);
+DeviceNetworkEvents
+| where Timestamp >= StartTime
+| where ActionType in~ ("ConnectionSuccess", "ConnectionFailed")
+| where isnotempty(RemoteIP)
+| where RemoteIPType == "Public"
+| summarize DeviceCount = dcount(DeviceId), ConnectionCount = count(), Ports = make_set(RemotePort, 10), Processes = make_set(InitiatingProcessFileName, 10) by RemoteIP
+| order by DeviceCount desc
+| take 200
+
+
+// ----------------------------------------------------------------------------
+// Query 15.6 [Tier 3]: Rare remote IP connections with process context
+// Classification: Hunting-Only
+// What it catches: Successful outbound connections to public IPs seen on two devices or fewer, with the initiating process.
+// MITRE ATT&CK: T1071.001
+// Tuning: CDN and cloud edges can be rare in small tenants. Cross-check with domain and hash context.
+// ----------------------------------------------------------------------------
+let StartTime = ago(30d);
+let ipPrevalence = DeviceNetworkEvents
+| where Timestamp >= StartTime
+| where ActionType == "ConnectionSuccess"
+| where isnotempty(RemoteIP)
+| where RemoteIPType == "Public"
+| summarize DeviceCount = dcount(DeviceId) by RemoteIP;
+let rareIps = ipPrevalence
+| where DeviceCount <= 2;
+DeviceNetworkEvents
+| where Timestamp >= StartTime
+| where ActionType == "ConnectionSuccess"
+| join kind=inner rareIps on RemoteIP
+| project Timestamp, DeviceId, DeviceName, RemoteIP, RemotePort, RemoteUrl, InitiatingProcessFileName, InitiatingProcessCommandLine, InitiatingProcessAccountName, DeviceCount
+| order by Timestamp desc
+
+
+// ----------------------------------------------------------------------------
+// Query 15.7 [Tier 2]: Remote domain prevalence from network URLs
+// Classification: Hunting-Only
+// What it catches: Destination host names extracted from RemoteUrl ranked by device count and process spread.
+// MITRE ATT&CK: N/A (triage)
+// Tuning: URL-only telemetry captures HTTP and HTTPS. Raw socket destinations stay on RemoteIP.
+// ----------------------------------------------------------------------------
+let StartTime = ago(30d);
+DeviceNetworkEvents
+| where Timestamp >= StartTime
+| where isnotempty(RemoteUrl)
+| extend RemoteHost = tostring(extract(@"^[a-zA-Z]+://([^/:?#]+)", 1, RemoteUrl))
+| where isnotempty(RemoteHost)
+| summarize DeviceCount = dcount(DeviceId), ConnectionCount = count(), Processes = make_set(InitiatingProcessFileName, 10) by RemoteHost
+| order by DeviceCount desc
+| take 200
+
+
+// ----------------------------------------------------------------------------
+// Query 15.8 [Tier 2]: Remote URL prevalence for full request URLs
+// Classification: Hunting-Only
+// What it catches: Full RemoteUrl values ranked by device count, to separate common update endpoints from single-use payload URLs.
+// MITRE ATT&CK: N/A (triage)
+// Tuning: Strip query strings in your own copy if analytics URLs dominate the list.
+// ----------------------------------------------------------------------------
+let StartTime = ago(30d);
+DeviceNetworkEvents
+| where Timestamp >= StartTime
+| where isnotempty(RemoteUrl)
+| summarize DeviceCount = dcount(DeviceId), ConnectionCount = count(), FirstSeen = min(Timestamp), LastSeen = max(Timestamp), Processes = make_set(InitiatingProcessFileName, 5) by RemoteUrl
+| order by DeviceCount desc
+| take 200
+
+
+// ----------------------------------------------------------------------------
+// Query 15.9 [Tier 3]: Rare remote URL requests with process context
+// Classification: Hunting-Only
+// What it catches: RemoteUrl values requested by two devices or fewer, with the initiating process and account.
+// MITRE ATT&CK: T1071.001
+// Tuning: Request paths with per-session identifiers are always rare. Look at the host and process, not only the full URL.
+// ----------------------------------------------------------------------------
+let StartTime = ago(30d);
+let urlPrevalence = DeviceNetworkEvents
+| where Timestamp >= StartTime
+| where isnotempty(RemoteUrl)
+| summarize DeviceCount = dcount(DeviceId) by RemoteUrl;
+let rareUrls = urlPrevalence
+| where DeviceCount <= 2;
+DeviceNetworkEvents
+| where Timestamp >= StartTime
+| where isnotempty(RemoteUrl)
+| join kind=inner rareUrls on RemoteUrl
+| project Timestamp, DeviceId, DeviceName, RemoteIP, RemotePort, RemoteUrl, InitiatingProcessFileName, InitiatingProcessCommandLine, InitiatingProcessAccountName, DeviceCount
+| order by Timestamp desc
+| take 500
+
+
+// ----------------------------------------------------------------------------
+// Query 15.10 [Tier 2]: First-seen SHA-256 hash in the tenant
+// Classification: Hunting-Only
+// What it catches: Hashes whose earliest sighting in a 90-day baseline falls inside the last seven days.
+// MITRE ATT&CK: T1204.002
+// Tuning: A hash absent from the baseline window can still be older than 90 days. Extend BaselineStart for stable tenants.
+// ----------------------------------------------------------------------------
+let BaselineStart = ago(90d);
+let Window = ago(7d);
+DeviceProcessEvents
+| where Timestamp >= BaselineStart
+| where isnotempty(SHA256)
+| summarize FirstSeen = min(Timestamp), DeviceCount = dcount(DeviceId), Names = make_set(FileName, 5), Paths = make_set(FolderPath, 3) by SHA256
+| where FirstSeen >= Window
+| order by FirstSeen desc
+
+
+// ----------------------------------------------------------------------------
+// Query 15.11 [Tier 3]: First-seen remote IP or URL host in the tenant
+// Classification: Hunting-Only
+// What it catches: Remote IPs and URL host names whose earliest sighting in a 90-day baseline falls inside the last seven days.
+// MITRE ATT&CK: T1071.001
+// Tuning: New cloud edges appear daily. Triage the host against allowlists and pair with the process list.
+// ----------------------------------------------------------------------------
+let BaselineStart = ago(90d);
+let Window = ago(7d);
+let firstSeenIp = DeviceNetworkEvents
+| where Timestamp >= BaselineStart
+| where isnotempty(RemoteIP)
+| summarize FirstSeen = min(Timestamp), DeviceCount = dcount(DeviceId), Processes = make_set(InitiatingProcessFileName, 5) by Entity = RemoteIP
+| extend Kind = "IPv4"
+| where FirstSeen >= Window;
+let firstSeenHost = DeviceNetworkEvents
+| where Timestamp >= BaselineStart
+| where isnotempty(RemoteUrl)
+| extend Entity = tostring(extract(@"^[a-zA-Z]+://([^/:?#]+)", 1, RemoteUrl))
+| where isnotempty(Entity)
+| summarize FirstSeen = min(Timestamp), DeviceCount = dcount(DeviceId), Processes = make_set(InitiatingProcessFileName, 5) by Entity
+| extend Kind = "URLHost"
+| where FirstSeen >= Window;
+union firstSeenIp, firstSeenHost
+| order by FirstSeen desc
+| take 500
+
+
+// ----------------------------------------------------------------------------
+// Query 15.12 [Tier 1]: SHA-256 and SHA-1 IOC list hits in process creation
+// Classification: CustomDetection-Ready
+// What it catches: Process creations whose SHA-256 or SHA-1 is in the analyst-supplied indicator sets.
+// MITRE ATT&CK: T1204.002
+// Tuning: Placeholder IOCs only: replace the all-zero hashes with incident values before hunting, or the query cannot hit.
+// ----------------------------------------------------------------------------
+let StartTime = ago(30d);
+let ioc_sha256 = dynamic(["0000000000000000000000000000000000000000000000000000000000000000", "1111111111111111111111111111111111111111111111111111111111111111"]);
+let ioc_sha1 = dynamic(["0000000000000000000000000000000000000000"]);
+DeviceProcessEvents
+| where Timestamp >= StartTime
+| where SHA256 in~ (ioc_sha256) or SHA1 in~ (ioc_sha1)
+| project Timestamp, DeviceId, DeviceName, AccountName, FileName, FolderPath, SHA256, SHA1, ProcessCommandLine, InitiatingProcessFileName, ReportId
+
+
+// ----------------------------------------------------------------------------
+// Query 15.13 [Tier 1]: IPv4, domain, and URL IOC list hits in network events
+// Classification: CustomDetection-Ready
+// What it catches: Network events to a listed IPv4, URL, or domain including subdomains of a listed domain.
+// MITRE ATT&CK: T1071.001
+// Tuning: Placeholder IOCs only: replace 203.0.113.x, example.invalid, and the placeholder URL with incident values before hunting, or the query cannot hit. Domain matching treats dots literally, so escape regex metacharacters if you add exotic domains.
+// ----------------------------------------------------------------------------
+let StartTime = ago(30d);
+let ioc_ipv4 = dynamic(["203.0.113.10", "203.0.113.25"]);
+let ioc_domain = dynamic(["example.invalid", "malicious.example"]);
+let ioc_url = dynamic(["https://example.invalid/payload.bin"]);
+let domainRegex = strcat(@"(?i)(^|\.)(", strcat_array(ioc_domain, "|"), @")($|[/:?#])");
+DeviceNetworkEvents
+| where Timestamp >= StartTime
+| where RemoteIP in (ioc_ipv4) or RemoteUrl in~ (ioc_url) or RemoteUrl matches regex domainRegex
+| project Timestamp, DeviceId, DeviceName, ActionType, RemoteIP, RemotePort, RemoteUrl, InitiatingProcessFileName, InitiatingProcessCommandLine, InitiatingProcessAccountName, ReportId
+
+
+// ----------------------------------------------------------------------------
+// Query 15.14 [Tier 2]: Multi-table IOC sweep across process, file, image, network, and events
+// Classification: Hunting-Only
+// What it catches: Every hit on the hash, IP, domain, and URL indicator sets across five telemetry tables, normalized into one timeline.
+// MITRE ATT&CK: T1204.002, T1071.001
+// Tuning: Placeholder IOCs only: replace the all-zero hashes, 203.0.113.x, example.invalid, and the placeholder URL with incident values before hunting, or the query cannot hit. Trim tables you do not onboard to reduce cost.
+// ----------------------------------------------------------------------------
+let StartTime = ago(30d);
+let ioc_sha256 = dynamic(["0000000000000000000000000000000000000000000000000000000000000000"]);
+let ioc_sha1 = dynamic(["0000000000000000000000000000000000000000"]);
+let ioc_ipv4 = dynamic(["203.0.113.10"]);
+let ioc_domain = dynamic(["example.invalid"]);
+let ioc_url = dynamic(["https://example.invalid/payload.bin"]);
+let domainRegex = strcat(@"(?i)(^|\.)(", strcat_array(ioc_domain, "|"), @")($|[/:?#])");
+let processHits = DeviceProcessEvents
+| where Timestamp >= StartTime
+| where SHA256 in~ (ioc_sha256) or SHA1 in~ (ioc_sha1)
+| project Timestamp, DeviceId, DeviceName, Source = "DeviceProcessEvents", Evidence = FileName, Detail = strcat(SHA256, " ", ProcessCommandLine), Actor = AccountName;
+let fileHits = DeviceFileEvents
+| where Timestamp >= StartTime
+| where SHA256 in~ (ioc_sha256) or SHA1 in~ (ioc_sha1)
+| project Timestamp, DeviceId, DeviceName, Source = "DeviceFileEvents", Evidence = FileName, Detail = FolderPath, Actor = InitiatingProcessAccountName;
+let imageHits = DeviceImageLoadEvents
+| where Timestamp >= StartTime
+| where SHA256 in~ (ioc_sha256) or SHA1 in~ (ioc_sha1)
+| project Timestamp, DeviceId, DeviceName, Source = "DeviceImageLoadEvents", Evidence = FileName, Detail = FolderPath, Actor = InitiatingProcessAccountName;
+let networkHits = DeviceNetworkEvents
+| where Timestamp >= StartTime
+| where RemoteIP in (ioc_ipv4) or RemoteUrl in~ (ioc_url) or RemoteUrl matches regex domainRegex
+| project Timestamp, DeviceId, DeviceName, Source = "DeviceNetworkEvents", Evidence = RemoteUrl, Detail = strcat(RemoteIP, ":", tostring(RemotePort)), Actor = InitiatingProcessAccountName;
+let eventHits = DeviceEvents
+| where Timestamp >= StartTime
+| where SHA256 in~ (ioc_sha256) or SHA1 in~ (ioc_sha1) or RemoteIP in (ioc_ipv4) or RemoteUrl in~ (ioc_url)
+| project Timestamp, DeviceId, DeviceName, Source = "DeviceEvents", Evidence = ActionType, Detail = strcat(FileName, " ", ProcessCommandLine), Actor = AccountName;
+union processHits, fileHits, imageHits, networkHits, eventHits
+| order by Timestamp desc
+| take 1000
+
+
+// ----------------------------------------------------------------------------
+// Query 15.15 [Tier 2]: Image load SHA-256 prevalence across the fleet
+// Classification: Hunting-Only
+// What it catches: Loaded module hashes ranked by device count and load count, with the first and last load time.
+// MITRE ATT&CK: N/A (triage)
+// Tuning: Exclude the Windows and Program Files system paths to surface sideloaded or user profile modules.
+// ----------------------------------------------------------------------------
+let StartTime = ago(30d);
+DeviceImageLoadEvents
+| where Timestamp >= StartTime
+| where isnotempty(SHA256)
+| summarize DeviceCount = dcount(DeviceId), LoadCount = count(), FirstSeen = min(Timestamp), LastSeen = max(Timestamp), Names = make_set(FileName, 5) by SHA256
+| order by DeviceCount desc
+| take 200
+
+
+// ----------------------------------------------------------------------------
+// Query 15.16 [Tier 4]: High-confidence IOC hit correlated with rare process and outbound network
+// Classification: Hunting-Only
+// What it catches: A process whose hash is on the IOC list and is rare in the tenant, that then makes a public outbound connection within one hour, with IOC network matches flagged.
+// MITRE ATT&CK: T1204.002, T1071.001
+// Tuning: Placeholder IOCs only: replace the all-zero hashes, 203.0.113.x, example.invalid, and the placeholder URL with incident values before hunting, or the query cannot hit. Widen the one-hour correlation window for slow loaders.
+// ----------------------------------------------------------------------------
+let StartTime = ago(30d);
+let ioc_sha256 = dynamic(["0000000000000000000000000000000000000000000000000000000000000000"]);
+let ioc_sha1 = dynamic(["0000000000000000000000000000000000000000"]);
+let ioc_ipv4 = dynamic(["203.0.113.10"]);
+let ioc_domain = dynamic(["example.invalid"]);
+let ioc_url = dynamic(["https://example.invalid/payload.bin"]);
+let domainRegex = strcat(@"(?i)(^|\.)(", strcat_array(ioc_domain, "|"), @")($|[/:?#])");
+let hashPrevalence = DeviceProcessEvents
+| where Timestamp >= StartTime
+| where isnotempty(SHA256)
+| summarize DeviceCount = dcount(DeviceId) by SHA256;
+let rareIocProcesses = DeviceProcessEvents
+| where Timestamp >= StartTime
+| where SHA256 in~ (ioc_sha256) or SHA1 in~ (ioc_sha1)
+| join kind=inner (hashPrevalence | where DeviceCount <= 3) on SHA256
+| project DeviceId, DeviceName, ProcessUniqueId, FileName, SHA256, FolderPath, ProcessCommandLine, HashTime = Timestamp, DeviceCount;
+let outbound = DeviceNetworkEvents
+| where Timestamp >= StartTime
+| where ActionType == "ConnectionSuccess"
+| where isnotempty(RemoteIP)
+| where RemoteIPType == "Public"
+| project DeviceId, ProcessUniqueId = InitiatingProcessUniqueId, NetTime = Timestamp, RemoteIP, RemotePort, RemoteUrl;
+rareIocProcesses
+| join kind=inner outbound on DeviceId, ProcessUniqueId
+| where NetTime >= HashTime and NetTime <= HashTime + 1h
+| extend MatchesIocNetwork = (RemoteIP in (ioc_ipv4) or RemoteUrl in~ (ioc_url) or RemoteUrl matches regex domainRegex)
+| project DeviceName, FileName, FolderPath, SHA256, DeviceCount, HashTime, NetTime, RemoteIP, RemotePort, RemoteUrl, MatchesIocNetwork, ProcessCommandLine
+| order by HashTime desc
+
+
+// ----------------------------------------------------------------------------
+// Query 15.17 [Tier 3]: Prevalence by device and account
+// Classification: Hunting-Only
+// What it catches: Per-device and per-account counts of rare-hash executions, which surfaces accounts or hosts running unusual binaries.
+// MITRE ATT&CK: N/A (triage)
+// Tuning: Join a watchlist of privileged accounts to rank those first.
+// ----------------------------------------------------------------------------
+let StartTime = ago(30d);
+let hashPrevalence = DeviceProcessEvents
+| where Timestamp >= StartTime
+| where isnotempty(SHA256)
+| summarize DeviceCount = dcount(DeviceId) by SHA256;
+DeviceProcessEvents
+| where Timestamp >= StartTime
+| where isnotempty(SHA256)
+| join kind=inner hashPrevalence on SHA256
+| summarize RareExecutions = countif(DeviceCount <= 2), RareHashes = dcountif(SHA256, DeviceCount <= 2), TotalExecutions = count(), DistinctHashes = dcount(SHA256) by DeviceId, DeviceName, AccountName
+| order by RareExecutions desc

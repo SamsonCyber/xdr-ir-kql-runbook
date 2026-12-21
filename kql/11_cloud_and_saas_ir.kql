@@ -1,0 +1,261 @@
+// ============================================================================
+// File: 11_cloud_and_saas_ir.kql
+// Domain: Cloud apps, OAuth, admin actions, and SaaS abuse
+// Purpose: Cloud and SaaS incident response hunts for Microsoft Defender XDR
+//          Advanced Hunting.
+// Design rules:
+//   - Defender XDR Advanced Hunting tables only, per schema/xdr_tables.json.
+//   - Every query filters on Timestamp with ago() or a StartTime variable.
+//   - One query per block, two blank lines between blocks.
+//   - No containment actions, automatic response logic, or Sentinel tables.
+//   - CustomDetection-Ready queries use one table and no join or union.
+// Classification summary:
+//   CustomDetection-Ready: 6
+//   Hunting-Only: 11
+// Tier summary: T1=1, T2=13, T3=2, T4=1
+// ============================================================================
+
+
+// Query 11.1 [Tier 2]: Risky OAuth apps with high privilege or admin consent
+// Classification: Hunting-Only
+// What it catches: OAuth applications with a high risk score, high privilege, or tenant-wide admin consent.
+// MITRE ATT&CK: T1550.001, T1098
+// Tuning: OAuthAppInfo is an inventory snapshot, not a per-event detection; confirm RiskScore and PrivilegeLevel against the tenant app inventory.
+// ----------------------------------------------------------------------------
+OAuthAppInfo
+| where Timestamp >= ago(30d)
+| where RiskScore >= 60 or PrivilegeLevel in~ ("High", "Critical") or IsAdminConsented == true
+| summarize Apps = count(), ConsentedUsers = sum(ConsentedUsersCount), LastUsed = max(LastUsedTime), Owners = make_set(AppOwnerTenantId, 5), PermissionSet = make_set(Permissions, 5), Timestamp = max(Timestamp) by AppName, OAuthAppId, ServicePrincipalId, AppStatus, VerifiedPublisher, RiskScore, PrivilegeLevel
+| order by RiskScore desc
+
+
+// Query 11.2 [Tier 2]: Newly added or modified OAuth applications
+// Classification: Hunting-Only
+// What it catches: OAuth apps added or changed in the last 30 days with their privilege and consent details.
+// MITRE ATT&CK: T1550.001, T1098
+// Tuning: OAuthAppInfo is an inventory snapshot, not a per-event detection; exclude approved application onboarding pipelines after review.
+// ----------------------------------------------------------------------------
+OAuthAppInfo
+| where Timestamp >= ago(30d)
+| where AddedOnTime >= ago(30d) or LastModifiedTime >= ago(30d)
+| project Timestamp, OAuthAppId, ServicePrincipalId, AppName, AddedOnTime, LastModifiedTime, AppStatus, VerifiedPublisher, PrivilegeLevel, Permissions, ConsentedUsersCount, IsAdminConsented, AppOrigin, AppOwnerTenantId, RiskScore, AssignedRoles
+| order by Timestamp desc
+
+
+// Query 11.3 [Tier 2]: Cloud admin role assignments
+// Classification: Hunting-Only
+// What it catches: Cloud app audit events that add members or assign roles.
+// MITRE ATT&CK: T1098, T1078.004
+// Tuning: Kept Hunting-Only until a 30-day tenant ActionType probe verifies CloudAppEvents role and member action names; replace contains with pinned in~ values.
+// ----------------------------------------------------------------------------
+CloudAppEvents
+| where Timestamp >= ago(7d)
+| where (ActionType contains "role" or ActivityType contains "role" or ActionType contains "member") and (ActionType contains "add" or ActionType contains "assign" or ActivityType contains "assign" or ActivityType contains "add")
+| summarize Events = count(), Targets = dcount(ObjectName), Actors = dcount(AccountObjectId), FirstSeen = min(Timestamp), LastSeen = max(Timestamp), Timestamp = max(Timestamp) by ActionType, ActivityType, AccountObjectId, AccountDisplayName, IPAddress, CountryCode
+| order by LastSeen desc
+
+
+// Query 11.4 [Tier 2]: MFA or authentication method changes in cloud apps
+// Classification: Hunting-Only
+// What it catches: Cloud audit events that change MFA, security info, or authentication methods.
+// MITRE ATT&CK: T1098.005, T1556
+// Tuning: Kept Hunting-Only until a 30-day tenant ActionType probe verifies CloudAppEvents MFA and authentication method action names; replace contains with pinned in~ values.
+// ----------------------------------------------------------------------------
+CloudAppEvents
+| where Timestamp >= ago(30d)
+| where ActionType contains "authentication method" or ActivityType contains "authentication method" or ActionType contains "MFA" or ActivityType contains "MFA" or ActionType contains "security info"
+| summarize Events = count(), Targets = dcount(ObjectName), FirstSeen = min(Timestamp), LastSeen = max(Timestamp), Timestamp = max(Timestamp) by ActionType, ActivityType, AccountObjectId, AccountDisplayName, IPAddress, CountryCode, ObjectName
+| order by LastSeen desc
+
+
+// Query 11.5 [Tier 2]: Mass cloud file downloads or access
+// Classification: Hunting-Only
+// What it catches: Accounts accessing or downloading many distinct cloud objects from one source.
+// MITRE ATT&CK: T1530, T1567
+// Tuning: Kept Hunting-Only until a 30-day tenant ActionType probe verifies CloudAppEvents download and access action names; replace contains with pinned in~ values and raise thresholds for approved backup or migration accounts.
+// ----------------------------------------------------------------------------
+CloudAppEvents
+| where Timestamp >= ago(7d)
+| where ActionType contains "download" or ActionType contains "read" or ActionType contains "access" or ActivityType contains "download"
+| summarize Events = count(), Objects = dcount(ObjectName), IPs = dcount(IPAddress), FirstSeen = min(Timestamp), LastSeen = max(Timestamp), Timestamp = max(Timestamp) by AccountObjectId, AccountDisplayName, Application, IPAddress, CountryCode
+| where Events >= 50 and Objects >= 10
+| order by Events desc
+
+
+// Query 11.6 [Tier 2]: Anonymous proxy or suspicious cloud egress
+// Classification: Hunting-Only
+// What it catches: Cloud app activity from an anonymous proxy or a proxy-related IP category.
+// MITRE ATT&CK: T1090, T1078
+// Tuning: Kept Hunting-Only until a 30-day tenant IPCategory probe verifies values; replace has_any with pinned in~ values and add corporate VPN and scanner egress categories to exclusions.
+// ----------------------------------------------------------------------------
+CloudAppEvents
+| where Timestamp >= ago(7d)
+| where IsAnonymousProxy == true or IPCategory has_any ("Proxy", "Anonymizer", "Tor")
+| summarize Events = count(), Accounts = dcount(AccountObjectId), Apps = make_set(Application, 5), Objects = dcount(ObjectName), FirstSeen = min(Timestamp), LastSeen = max(Timestamp), Timestamp = max(Timestamp) by AccountObjectId, AccountDisplayName, IPAddress, CountryCode, UserAgent
+| order by Events desc
+
+
+// Query 11.7 [Tier 3]: Cloud app access from countries rare in the tenant
+// Classification: Hunting-Only
+// What it catches: Cloud app events from countries used by three or fewer accounts in the last 30 days.
+// MITRE ATT&CK: T1078, T1133
+// Tuning: Set the tenant user threshold after reviewing known partner and travel countries.
+// ----------------------------------------------------------------------------
+let StartTime = ago(30d);
+let countryUsers = CloudAppEvents
+    | where Timestamp >= StartTime
+    | where isnotempty(CountryCode)
+    | summarize TenantUsers = dcount(AccountObjectId) by CountryCode;
+CloudAppEvents
+| where Timestamp >= StartTime
+| where isnotempty(CountryCode)
+| join kind=inner countryUsers on CountryCode
+| where TenantUsers <= 3
+| project Timestamp, AccountObjectId, AccountDisplayName, Application, ActionType, ObjectName, IPAddress, CountryCode, IsAnonymousProxy, UserAgent, ReportId
+| order by Timestamp desc
+
+
+// Query 11.8 [Tier 3]: Unusual user agent and application pair
+// Classification: Hunting-Only
+// What it catches: Low-volume user agent and application pairs compared with the tenant baseline.
+// MITRE ATT&CK: T1078, T1550.001
+// Tuning: Adjust the tenant pair threshold and exclude automation user agents.
+// ----------------------------------------------------------------------------
+let StartTime = ago(7d);
+let commonPairs = CloudAppEvents
+    | where Timestamp >= StartTime
+    | summarize TenantEvents = count() by UserAgent, Application
+    | where TenantEvents >= 100
+    | project UserAgent, Application;
+CloudAppEvents
+| where Timestamp >= StartTime
+| join kind=leftanti commonPairs on UserAgent, Application
+| summarize Events = count(), Accounts = dcount(AccountObjectId), FirstSeen = min(Timestamp), LastSeen = max(Timestamp), SampleIPs = make_set(IPAddress, 5) by UserAgent, Application, AccountObjectId, AccountDisplayName
+| order by Events asc
+
+
+// Query 11.9 [Tier 2]: Impossible travel in cloud applications
+// Classification: CustomDetection-Ready
+// What it catches: Accounts active in multiple countries or cities within the same hour.
+// MITRE ATT&CK: T1078, T1550.001
+// Tuning: VPN and mobile handoffs can trigger this; add trusted egress ranges to review.
+// ----------------------------------------------------------------------------
+CloudAppEvents
+| where Timestamp >= ago(7d)
+| where isnotempty(CountryCode)
+| summarize Countries = dcount(CountryCode), Cities = dcount(City), IPs = dcount(IPAddress), CountryList = make_set(CountryCode, 5), FirstSeen = min(Timestamp), LastSeen = max(Timestamp) by AccountObjectId, AccountDisplayName, bin(Timestamp, 1h)
+| where Countries >= 2
+| order by Countries desc, IPs desc
+
+
+// Query 11.10 [Tier 2]: SharePoint, OneDrive, and Exchange web operations
+// Classification: CustomDetection-Ready
+// What it catches: Cloud app actions against SharePoint Online, OneDrive, and Exchange Online.
+// MITRE ATT&CK: T1213, T1530
+// Tuning: Focus on download, delete, and share actions after reviewing normal collaboration volume.
+// ----------------------------------------------------------------------------
+CloudAppEvents
+| where Timestamp >= ago(7d)
+| where Application in~ ("SharePoint Online", "OneDrive for Business", "Microsoft Exchange Online", "SharePoint", "Exchange") or Application contains "SharePoint" or Application contains "OneDrive" or Application contains "Exchange"
+| summarize Events = count(), Accounts = dcount(AccountObjectId), Objects = dcount(ObjectName), FirstSeen = min(Timestamp), LastSeen = max(Timestamp), Timestamp = max(Timestamp) by Application, ActionType, ActivityType
+| order by Events desc
+
+
+// Query 11.11 [Tier 2]: Graph API audit anomalies
+// Classification: CustomDetection-Ready
+// What it catches: Failed or permission, role, OAuth, and application related Graph API requests.
+// MITRE ATT&CK: T1087.004, T1098
+// Tuning: Exclude known automation applications after validating their request patterns.
+// ----------------------------------------------------------------------------
+GraphAPIAuditEvents
+| where Timestamp >= ago(7d)
+| where toint(ResponseStatusCode) >= 400 or RequestUri contains "role" or RequestUri contains "permission" or RequestUri contains "oauth" or RequestUri contains "application"
+| summarize Requests = count(), Apps = dcount(ApplicationId), Users = dcount(AccountObjectId), Failed = countif(toint(ResponseStatusCode) >= 400), URIs = make_set(RequestUri, 10), FirstSeen = min(Timestamp), LastSeen = max(Timestamp), Timestamp = max(Timestamp) by ApplicationId, OperationId, RequestMethod, EntityType
+| order by Failed desc, Requests desc
+
+
+// Query 11.12 [Tier 2]: Cloud policy or audit tampering
+// Classification: Hunting-Only
+// What it catches: Cloud audit operations touching policy, audit settings, or deletions.
+// MITRE ATT&CK: T1562.008, T1098
+// Tuning: Kept Hunting-Only until a 30-day tenant ActionType and OperationName probe verifies values; replace contains with pinned in~ values and baseline approved policy changes.
+// ----------------------------------------------------------------------------
+CloudAuditEvents
+| where Timestamp >= ago(30d)
+| where OperationName contains "policy" or OperationName contains "audit" or ActionType contains "policy" or ActionType contains "audit" or OperationName contains "delete" or ActionType contains "delete"
+| summarize Events = count(), Resources = dcount(ResourceId), Actors = dcount(IPAddress), FirstSeen = min(Timestamp), LastSeen = max(Timestamp), Timestamp = max(Timestamp) by ActionType, OperationName, DataSource, IPAddress, CountryCode, UserAgent
+| order by LastSeen desc
+
+
+// Query 11.13 [Tier 2]: Cloud key vault access anomalies
+// Classification: Hunting-Only
+// What it catches: Failed, delete, purge, recover, or configuration key vault operations.
+// MITRE ATT&CK: T1552.001, T1555
+// Tuning: Kept Hunting-Only until a 30-day tenant ActivityName probe verifies values; replace contains with pinned in~ values and review expected key rotation and secret management activity.
+// ----------------------------------------------------------------------------
+CloudKeyVaultEvents
+| where Timestamp >= ago(7d)
+| where HttpStatusCode >= 400 or ActivityName contains "delete" or ActivityName contains "purge" or ActivityName contains "recover" or ActivityName contains "set" or ActivityName contains "update"
+| summarize Events = count(), Vaults = dcount(VaultName), Actors = dcount(AccountUpn), FirstSeen = min(Timestamp), LastSeen = max(Timestamp), Timestamp = max(Timestamp) by ActivityName, ResultSignature, AccountUpn, IPAddress, VaultName, UserAgentHeader
+| order by Events desc
+
+
+// Query 11.14 [Tier 2]: Cloud storage mass reads and anonymous access
+// Classification: CustomDetection-Ready
+// What it catches: Storage accounts with anonymous successful operations, high read volume, or many failures.
+// MITRE ATT&CK: T1530, T1567
+// Tuning: Raise read thresholds for backup and analytics subscriptions after review.
+// ----------------------------------------------------------------------------
+CloudStorageAggregatedEvents
+| where Timestamp >= ago(7d)
+| where AnonymousSuccessfulOperations > 0 or SuccessfulReadOperations >= 100 or FailedOperationsCount >= 20
+| summarize Events = sum(OperationsCount), Successful = sum(SuccessfulOperationsCount), Failed = sum(FailedOperationsCount), Reads = sum(SuccessfulReadOperations), Anonymous = sum(AnonymousSuccessfulOperations), Bytes = sum(TotalResponseLength), FirstSeen = min(Timestamp), LastSeen = max(Timestamp), Timestamp = max(Timestamp) by StorageAccount, StorageContainer, ServiceType, AuthenticationType, AccountUpn, IpAddress, Location
+| order by Anonymous desc, Reads desc
+
+
+// Query 11.15 [Tier 2]: Rare cloud action types per user
+// Classification: CustomDetection-Ready
+// What it catches: Low-volume cloud actions by a user and application that merit review.
+// MITRE ATT&CK: T1078, T1098
+// Tuning: Increase the event threshold for tenants with high SaaS activity.
+// ----------------------------------------------------------------------------
+CloudAppEvents
+| where Timestamp >= ago(30d)
+| summarize Events = count(), FirstSeen = min(Timestamp), LastSeen = max(Timestamp), Timestamp = max(Timestamp), IPs = make_set(IPAddress, 5), Objects = make_set(ObjectName, 5) by AccountObjectId, AccountDisplayName, ActionType, Application
+| where Events <= 2
+| order by Events asc
+
+
+// Query 11.16 [Tier 4]: Cloud activity correlated with endpoint alert evidence
+// Classification: Hunting-Only
+// What it catches: Cloud app actions by an account within one hour of an alert that names a device.
+// MITRE ATT&CK: T1078, T1550
+// Tuning: Confirm alert title and device evidence quality; tune the correlation window.
+// ----------------------------------------------------------------------------
+let StartTime = ago(7d);
+let cloud = CloudAppEvents
+    | where Timestamp >= StartTime
+    | where isnotempty(AccountObjectId)
+    | project CloudTime = Timestamp, CloudAccount = AccountObjectId, CloudUser = AccountDisplayName, CloudApp = Application, CloudAction = ActionType, CloudIP = IPAddress, CountryCode, OAuthAppId, CloudObject = ObjectName;
+let evidence = AlertEvidence
+    | where Timestamp >= StartTime
+    | where isnotempty(DeviceName) and isnotempty(AccountObjectId)
+    | project AlertTime = Timestamp, AlertId, Title, DeviceName, AlertAccount = AccountObjectId, AlertIP = RemoteIP;
+cloud
+| join kind=inner evidence on $left.CloudAccount == $right.AlertAccount
+| where CloudTime >= AlertTime - 1h and CloudTime <= AlertTime + 1h
+| project CloudTime, AlertTime, AlertId, Title, DeviceName, AccountObjectId = CloudAccount, CloudUser, CloudApp, CloudAction, CloudIP, CountryCode, OAuthAppId, CloudObject, AlertIP
+| order by CloudTime desc
+
+
+// Query 11.17 [Tier 1]: Recent cloud admin operations
+// Classification: CustomDetection-Ready
+// What it catches: Administrative cloud app operations recorded in the last 24 hours.
+// MITRE ATT&CK: T1078.004, T1098
+// Tuning: Review high-volume tenant administrators and known automation accounts.
+// ----------------------------------------------------------------------------
+CloudAppEvents
+| where Timestamp >= ago(1d)
+| where IsAdminOperation == true
+| project Timestamp, ActionType, ActivityType, Application, AccountObjectId, AccountDisplayName, IPAddress, CountryCode, ObjectName, ReportId
+| order by Timestamp desc

@@ -1,0 +1,349 @@
+QueryID,File,Verdict,IssueClass,RequiredFix,Evidence
+0.1,00_quick_simple_hunts.kql,ACCEPT,,,00_quick_simple_hunts.kql:16
+0.2,00_quick_simple_hunts.kql,ACCEPT,,,00_quick_simple_hunts.kql:29
+0.3,00_quick_simple_hunts.kql,ACCEPT,,,00_quick_simple_hunts.kql:43
+0.4,00_quick_simple_hunts.kql,ACCEPT,,,00_quick_simple_hunts.kql:56
+0.5,00_quick_simple_hunts.kql,ACCEPT,,,00_quick_simple_hunts.kql:70
+0.6,00_quick_simple_hunts.kql,ACCEPT,,,00_quick_simple_hunts.kql:83
+0.7,00_quick_simple_hunts.kql,ACCEPT,,,00_quick_simple_hunts.kql:96
+0.8,00_quick_simple_hunts.kql,ACCEPT,,,00_quick_simple_hunts.kql:112
+0.9,00_quick_simple_hunts.kql,ACCEPT,,,00_quick_simple_hunts.kql:126
+0.10,00_quick_simple_hunts.kql,ACCEPT,,,00_quick_simple_hunts.kql:140
+0.11,00_quick_simple_hunts.kql,ACCEPT,,,00_quick_simple_hunts.kql:154
+0.12,00_quick_simple_hunts.kql,ACCEPT,,,00_quick_simple_hunts.kql:166
+0.13,00_quick_simple_hunts.kql,ACCEPT,,,00_quick_simple_hunts.kql:180
+0.14,00_quick_simple_hunts.kql,ACCEPT,,,00_quick_simple_hunts.kql:194
+0.15,00_quick_simple_hunts.kql,ACCEPT,,,00_quick_simple_hunts.kql:207
+0.16,00_quick_simple_hunts.kql,ACCEPT,,,00_quick_simple_hunts.kql:222
+0.17,00_quick_simple_hunts.kql,ACCEPT,,,00_quick_simple_hunts.kql:235
+0.18,00_quick_simple_hunts.kql,ACCEPT,,,00_quick_simple_hunts.kql:249
+0.19,00_quick_simple_hunts.kql,ACCEPT,,,00_quick_simple_hunts.kql:264
+0.20,00_quick_simple_hunts.kql,ACCEPT,,,00_quick_simple_hunts.kql:284
+0.21,00_quick_simple_hunts.kql,ACCEPT,,,00_quick_simple_hunts.kql:308
+0.22,00_quick_simple_hunts.kql,ACCEPT,,,00_quick_simple_hunts.kql:332
+0.23,00_quick_simple_hunts.kql,ACCEPT,,,00_quick_simple_hunts.kql:357
+0.24,00_quick_simple_hunts.kql,ACCEPT,,,00_quick_simple_hunts.kql:383
+0.25,00_quick_simple_hunts.kql,ACCEPT,,,00_quick_simple_hunts.kql:406
+0.26,00_quick_simple_hunts.kql,ACCEPT,,,00_quick_simple_hunts.kql:433
+0.27,00_quick_simple_hunts.kql,ACCEPT,,,00_quick_simple_hunts.kql:452
+0.28,00_quick_simple_hunts.kql,ACCEPT,,,00_quick_simple_hunts.kql:483
+0.29,00_quick_simple_hunts.kql,ACCEPT,,,00_quick_simple_hunts.kql:506
+0.30,00_quick_simple_hunts.kql,ACCEPT,,,00_quick_simple_hunts.kql:526
+1.1,01_identity_and_access_ir.kql,TUNE,CD_OUTPUT_NO_TIMESTAMP,"CustomDetection-Ready summarize output has no Timestamp column. Add `Timestamp = max(Timestamp)` or `bin(Timestamp, 1h)` in the by clause, or reclassify Hunting-Only. Standard section 4 requires Timestamp in the projection.",01_identity_and_access_ir.kql:28; summarize output lacks Timestamp
+1.2,01_identity_and_access_ir.kql,TUNE,CD_OUTPUT_NO_TIMESTAMP,"CustomDetection-Ready summarize output has no Timestamp column. Add `Timestamp = max(Timestamp)` or `bin(Timestamp, 1h)` in the by clause, or reclassify Hunting-Only. Standard section 4 requires Timestamp in the projection.",01_identity_and_access_ir.kql:42; summarize output lacks Timestamp
+1.3,01_identity_and_access_ir.kql,ACCEPT,,,01_identity_and_access_ir.kql:47
+1.4,01_identity_and_access_ir.kql,ACCEPT,,,01_identity_and_access_ir.kql:70
+1.5,01_identity_and_access_ir.kql,ACCEPT,,,01_identity_and_access_ir.kql:84
+1.6,01_identity_and_access_ir.kql,TUNE,CD_OUTPUT_NO_TIMESTAMP,"CustomDetection-Ready summarize output has no Timestamp column. Add `Timestamp = max(Timestamp)` or `bin(Timestamp, 1h)` in the by clause, or reclassify Hunting-Only. Standard section 4 requires Timestamp in the projection.",01_identity_and_access_ir.kql:113; summarize output lacks Timestamp
+1.7,01_identity_and_access_ir.kql,TUNE,CD_OUTPUT_NO_TIMESTAMP,"CustomDetection-Ready summarize output has no Timestamp column. Add `Timestamp = max(Timestamp)` or `bin(Timestamp, 1h)` in the by clause, or reclassify Hunting-Only. Standard section 4 requires Timestamp in the projection.",01_identity_and_access_ir.kql:126; summarize output lacks Timestamp
+1.8,01_identity_and_access_ir.kql,TUNE,CD_OUTPUT_NO_TIMESTAMP; ACTIONTYPE_VALUES_UNVERIFIED,"CustomDetection-Ready summarize output has no Timestamp column. Add `Timestamp = max(Timestamp)` or `bin(Timestamp, 1h)` in the by clause, or reclassify Hunting-Only. Standard section 4 requires Timestamp in the projection. | CloudAppEvents action values are tenant/connector dependent (docs gap 7, TUNING 2.7). Run the 7-day action probe, then pin exact values with in~ or reclassify Hunting-Only.",01_identity_and_access_ir.kql:140; summarize output lacks Timestamp | 01_identity_and_access_ir.kql:139; ActionType contains | 01_identity_and_access_ir.kql:139; ActivityType contains
+1.9,01_identity_and_access_ir.kql,ACCEPT,,,01_identity_and_access_ir.kql:144
+1.10,01_identity_and_access_ir.kql,REJECT,SCHEMA_TYPE_MISMATCH; CD_OUTPUT_NO_TIMESTAMP,"AADSignInEventsBeta.RiskState is int (0-5). Replace `RiskState =~ ""atRisk""` with `RiskState == 4`. | AADSignInEventsBeta.RiskLevelAggregated is int (0,1,10,50,100). Replace string comparison with `RiskLevelAggregated in (50, 100)`. | CustomDetection-Ready summarize output has no Timestamp column. Add `Timestamp = max(Timestamp)` or `bin(Timestamp, 1h)` in the by clause, or reclassify Hunting-Only. Standard section 4 requires Timestamp in the projection.","01_identity_and_access_ir.kql:166; RiskState =~ ""atRisk"" | 01_identity_and_access_ir.kql:166; RiskLevelAggregated in~ ""medium"", ""high"" | 01_identity_and_access_ir.kql:167; summarize output lacks Timestamp"
+1.11,01_identity_and_access_ir.kql,REJECT,SCHEMA_TYPE_MISMATCH; CD_OUTPUT_NO_TIMESTAMP,"AADSignInEventsBeta.IsExternalUser is int (-1,0,1). Replace `IsExternalUser == true` with `IsExternalUser == 1`. | CustomDetection-Ready summarize output has no Timestamp column. Add `Timestamp = max(Timestamp)` or `bin(Timestamp, 1h)` in the by clause, or reclassify Hunting-Only. Standard section 4 requires Timestamp in the projection.",01_identity_and_access_ir.kql:179; IsExternalUser == true | 01_identity_and_access_ir.kql:180; summarize output lacks Timestamp
+1.12,01_identity_and_access_ir.kql,TUNE,CD_OUTPUT_NO_TIMESTAMP,"CustomDetection-Ready summarize output has no Timestamp column. Add `Timestamp = max(Timestamp)` or `bin(Timestamp, 1h)` in the by clause, or reclassify Hunting-Only. Standard section 4 requires Timestamp in the projection.",01_identity_and_access_ir.kql:192; summarize output lacks Timestamp
+1.13,01_identity_and_access_ir.kql,TUNE,CD_OUTPUT_NO_TIMESTAMP; ACTIONTYPE_VALUES_UNVERIFIED,"CustomDetection-Ready summarize output has no Timestamp column. Add `Timestamp = max(Timestamp)` or `bin(Timestamp, 1h)` in the by clause, or reclassify Hunting-Only. Standard section 4 requires Timestamp in the projection. | CloudAppEvents action values are tenant/connector dependent (docs gap 7, TUNING 2.7). Run the 7-day action probe, then pin exact values with in~ or reclassify Hunting-Only.",01_identity_and_access_ir.kql:206; summarize output lacks Timestamp | 01_identity_and_access_ir.kql:205; ActionType contains | 01_identity_and_access_ir.kql:205; ActivityType contains
+1.14,01_identity_and_access_ir.kql,TUNE,HAS_TOKEN_MISS; CD_OUTPUT_NO_TIMESTAMP,"ActionType has/has_any cannot match CamelCase values such as LogonFailed. Use `ActionType in~ (""LogonFailed"")` after confirming the enum. | CustomDetection-Ready summarize output has no Timestamp column. Add `Timestamp = max(Timestamp)` or `bin(Timestamp, 1h)` in the by clause, or reclassify Hunting-Only. Standard section 4 requires Timestamp in the projection.","01_identity_and_access_ir.kql:218; ActionType has_any ("" | 01_identity_and_access_ir.kql:219; summarize output lacks Timestamp"
+1.15,01_identity_and_access_ir.kql,ACCEPT,,,01_identity_and_access_ir.kql:223
+1.16,01_identity_and_access_ir.kql,TUNE,CD_OUTPUT_NO_TIMESTAMP; ACTIONTYPE_VALUES_UNVERIFIED,"CustomDetection-Ready summarize output has no Timestamp column. Add `Timestamp = max(Timestamp)` or `bin(Timestamp, 1h)` in the by clause, or reclassify Hunting-Only. Standard section 4 requires Timestamp in the projection. | IdentityDirectoryEvents action values are tenant/connector dependent (docs gap 7, TUNING 2.7). Run the 7-day action probe, then pin exact values with in~ or reclassify Hunting-Only.",01_identity_and_access_ir.kql:245; summarize output lacks Timestamp | 01_identity_and_access_ir.kql:244; ActionType contains
+1.17,01_identity_and_access_ir.kql,TUNE,CD_OUTPUT_NO_TIMESTAMP,"CustomDetection-Ready summarize output has no Timestamp column. Add `Timestamp = max(Timestamp)` or `bin(Timestamp, 1h)` in the by clause, or reclassify Hunting-Only. Standard section 4 requires Timestamp in the projection.",01_identity_and_access_ir.kql:258; summarize output lacks Timestamp
+1.18,01_identity_and_access_ir.kql,REJECT,SCHEMA_TYPE_MISMATCH,"AADSignInEventsBeta.RiskLevelAggregated is int (0,1,10,50,100). Replace string comparison with `RiskLevelAggregated in (50, 100)`.","01_identity_and_access_ir.kql:271; RiskLevelAggregated in~ ""medium"", ""high"""
+2.1,02_endpoint_execution_and_process_ir.kql,ACCEPT,,,02_endpoint_execution_and_process_ir.kql:20
+2.2,02_endpoint_execution_and_process_ir.kql,ACCEPT,,,02_endpoint_execution_and_process_ir.kql:34
+2.3,02_endpoint_execution_and_process_ir.kql,ACCEPT,,,02_endpoint_execution_and_process_ir.kql:48
+2.4,02_endpoint_execution_and_process_ir.kql,ACCEPT,,,02_endpoint_execution_and_process_ir.kql:62
+2.5,02_endpoint_execution_and_process_ir.kql,ACCEPT,,,02_endpoint_execution_and_process_ir.kql:77
+2.6,02_endpoint_execution_and_process_ir.kql,ACCEPT,,,02_endpoint_execution_and_process_ir.kql:92
+2.7,02_endpoint_execution_and_process_ir.kql,ACCEPT,,,02_endpoint_execution_and_process_ir.kql:107
+2.8,02_endpoint_execution_and_process_ir.kql,ACCEPT,,,02_endpoint_execution_and_process_ir.kql:122
+2.9,02_endpoint_execution_and_process_ir.kql,ACCEPT,,,02_endpoint_execution_and_process_ir.kql:138
+2.10,02_endpoint_execution_and_process_ir.kql,ACCEPT,,,02_endpoint_execution_and_process_ir.kql:153
+2.11,02_endpoint_execution_and_process_ir.kql,ACCEPT,,,02_endpoint_execution_and_process_ir.kql:168
+2.12,02_endpoint_execution_and_process_ir.kql,ACCEPT,,,02_endpoint_execution_and_process_ir.kql:183
+2.13,02_endpoint_execution_and_process_ir.kql,ACCEPT,,,02_endpoint_execution_and_process_ir.kql:198
+2.14,02_endpoint_execution_and_process_ir.kql,ACCEPT,,,02_endpoint_execution_and_process_ir.kql:213
+2.15,02_endpoint_execution_and_process_ir.kql,ACCEPT,,,02_endpoint_execution_and_process_ir.kql:229
+2.16,02_endpoint_execution_and_process_ir.kql,ACCEPT,,,02_endpoint_execution_and_process_ir.kql:245
+2.17,02_endpoint_execution_and_process_ir.kql,ACCEPT,,,02_endpoint_execution_and_process_ir.kql:260
+2.18,02_endpoint_execution_and_process_ir.kql,ACCEPT,,,02_endpoint_execution_and_process_ir.kql:274
+2.19,02_endpoint_execution_and_process_ir.kql,ACCEPT,,,02_endpoint_execution_and_process_ir.kql:289
+2.20,02_endpoint_execution_and_process_ir.kql,ACCEPT,,,02_endpoint_execution_and_process_ir.kql:303
+2.21,02_endpoint_execution_and_process_ir.kql,ACCEPT,,,02_endpoint_execution_and_process_ir.kql:317
+2.22,02_endpoint_execution_and_process_ir.kql,ACCEPT,,,02_endpoint_execution_and_process_ir.kql:333
+2.23,02_endpoint_execution_and_process_ir.kql,ACCEPT,,,02_endpoint_execution_and_process_ir.kql:353
+2.24,02_endpoint_execution_and_process_ir.kql,ACCEPT,,,02_endpoint_execution_and_process_ir.kql:372
+2.25,02_endpoint_execution_and_process_ir.kql,ACCEPT,,,02_endpoint_execution_and_process_ir.kql:393
+2.26,02_endpoint_execution_and_process_ir.kql,ACCEPT,,,02_endpoint_execution_and_process_ir.kql:414
+3.1,03_persistence_and_autoruns_ir.kql,ACCEPT,,,03_persistence_and_autoruns_ir.kql:24
+3.2,03_persistence_and_autoruns_ir.kql,ACCEPT,,,03_persistence_and_autoruns_ir.kql:38
+3.3,03_persistence_and_autoruns_ir.kql,ACCEPT,,,03_persistence_and_autoruns_ir.kql:51
+3.4,03_persistence_and_autoruns_ir.kql,ACCEPT,,,03_persistence_and_autoruns_ir.kql:66
+3.5,03_persistence_and_autoruns_ir.kql,ACCEPT,,,03_persistence_and_autoruns_ir.kql:78
+3.6,03_persistence_and_autoruns_ir.kql,ACCEPT,,,03_persistence_and_autoruns_ir.kql:91
+3.7,03_persistence_and_autoruns_ir.kql,ACCEPT,,,03_persistence_and_autoruns_ir.kql:103
+3.8,03_persistence_and_autoruns_ir.kql,ACCEPT,,,03_persistence_and_autoruns_ir.kql:116
+3.9,03_persistence_and_autoruns_ir.kql,ACCEPT,,,03_persistence_and_autoruns_ir.kql:137
+3.10,03_persistence_and_autoruns_ir.kql,ACCEPT,,,03_persistence_and_autoruns_ir.kql:151
+3.11,03_persistence_and_autoruns_ir.kql,ACCEPT,,,03_persistence_and_autoruns_ir.kql:166
+3.12,03_persistence_and_autoruns_ir.kql,ACCEPT,,,03_persistence_and_autoruns_ir.kql:180
+3.13,03_persistence_and_autoruns_ir.kql,ACCEPT,,,03_persistence_and_autoruns_ir.kql:195
+3.14,03_persistence_and_autoruns_ir.kql,ACCEPT,,,03_persistence_and_autoruns_ir.kql:209
+3.15,03_persistence_and_autoruns_ir.kql,ACCEPT,,,03_persistence_and_autoruns_ir.kql:222
+3.16,03_persistence_and_autoruns_ir.kql,ACCEPT,,,03_persistence_and_autoruns_ir.kql:234
+3.17,03_persistence_and_autoruns_ir.kql,ACCEPT,,,03_persistence_and_autoruns_ir.kql:248
+3.18,03_persistence_and_autoruns_ir.kql,ACCEPT,,,03_persistence_and_autoruns_ir.kql:262
+3.19,03_persistence_and_autoruns_ir.kql,ACCEPT,,,03_persistence_and_autoruns_ir.kql:277
+3.20,03_persistence_and_autoruns_ir.kql,ACCEPT,,,03_persistence_and_autoruns_ir.kql:314
+4.1,04_credential_access_ir.kql,ACCEPT,,,04_credential_access_ir.kql:24
+4.2,04_credential_access_ir.kql,ACCEPT,,,04_credential_access_ir.kql:37
+4.3,04_credential_access_ir.kql,ACCEPT,,,04_credential_access_ir.kql:50
+4.4,04_credential_access_ir.kql,ACCEPT,,,04_credential_access_ir.kql:66
+4.5,04_credential_access_ir.kql,ACCEPT,,,04_credential_access_ir.kql:79
+4.6,04_credential_access_ir.kql,ACCEPT,,,04_credential_access_ir.kql:92
+4.7,04_credential_access_ir.kql,ACCEPT,,,04_credential_access_ir.kql:105
+4.8,04_credential_access_ir.kql,ACCEPT,,,04_credential_access_ir.kql:120
+4.9,04_credential_access_ir.kql,ACCEPT,,,04_credential_access_ir.kql:133
+4.10,04_credential_access_ir.kql,ACCEPT,,,04_credential_access_ir.kql:145
+4.11,04_credential_access_ir.kql,ACCEPT,,,04_credential_access_ir.kql:161
+4.12,04_credential_access_ir.kql,ACCEPT,,,04_credential_access_ir.kql:176
+4.13,04_credential_access_ir.kql,ACCEPT,,,04_credential_access_ir.kql:193
+4.14,04_credential_access_ir.kql,ACCEPT,,,04_credential_access_ir.kql:214
+4.15,04_credential_access_ir.kql,TUNE,ACTIONTYPE_VALUES_UNVERIFIED,IdentityDirectoryEvents action values are tenant/connector dependent; probe the tenant for 7 days and replace broad contains with explicit in~ values.,04_credential_access_ir.kql:254; ActionType contains
+4.16,04_credential_access_ir.kql,ACCEPT,,,04_credential_access_ir.kql:258
+5.1,05_lateral_movement_and_remote_access_ir.kql,ACCEPT,,,05_lateral_movement_and_remote_access_ir.kql:15
+5.2,05_lateral_movement_and_remote_access_ir.kql,ACCEPT,,,05_lateral_movement_and_remote_access_ir.kql:27
+5.3,05_lateral_movement_and_remote_access_ir.kql,ACCEPT,,,05_lateral_movement_and_remote_access_ir.kql:40
+5.4,05_lateral_movement_and_remote_access_ir.kql,ACCEPT,,,05_lateral_movement_and_remote_access_ir.kql:59
+5.5,05_lateral_movement_and_remote_access_ir.kql,ACCEPT,,,05_lateral_movement_and_remote_access_ir.kql:72
+5.6,05_lateral_movement_and_remote_access_ir.kql,ACCEPT,,,05_lateral_movement_and_remote_access_ir.kql:85
+5.7,05_lateral_movement_and_remote_access_ir.kql,ACCEPT,,,05_lateral_movement_and_remote_access_ir.kql:100
+5.8,05_lateral_movement_and_remote_access_ir.kql,ACCEPT,,,05_lateral_movement_and_remote_access_ir.kql:113
+5.9,05_lateral_movement_and_remote_access_ir.kql,ACCEPT,,,05_lateral_movement_and_remote_access_ir.kql:126
+5.10,05_lateral_movement_and_remote_access_ir.kql,ACCEPT,,,05_lateral_movement_and_remote_access_ir.kql:143
+5.11,05_lateral_movement_and_remote_access_ir.kql,ACCEPT,,,05_lateral_movement_and_remote_access_ir.kql:157
+5.12,05_lateral_movement_and_remote_access_ir.kql,ACCEPT,,,05_lateral_movement_and_remote_access_ir.kql:171
+5.13,05_lateral_movement_and_remote_access_ir.kql,ACCEPT,,,05_lateral_movement_and_remote_access_ir.kql:185
+5.14,05_lateral_movement_and_remote_access_ir.kql,ACCEPT,,,05_lateral_movement_and_remote_access_ir.kql:200
+5.15,05_lateral_movement_and_remote_access_ir.kql,ACCEPT,,,05_lateral_movement_and_remote_access_ir.kql:214
+5.16,05_lateral_movement_and_remote_access_ir.kql,ACCEPT,,,05_lateral_movement_and_remote_access_ir.kql:235
+5.17,05_lateral_movement_and_remote_access_ir.kql,ACCEPT,,,05_lateral_movement_and_remote_access_ir.kql:255
+6.1,06_command_and_control_network_ir.kql,ACCEPT,,,06_command_and_control_network_ir.kql:16
+6.2,06_command_and_control_network_ir.kql,ACCEPT,,,06_command_and_control_network_ir.kql:30
+6.3,06_command_and_control_network_ir.kql,ACCEPT,,,06_command_and_control_network_ir.kql:50
+6.4,06_command_and_control_network_ir.kql,ACCEPT,,,06_command_and_control_network_ir.kql:64
+6.5,06_command_and_control_network_ir.kql,ACCEPT,,,06_command_and_control_network_ir.kql:79
+6.6,06_command_and_control_network_ir.kql,ACCEPT,,,06_command_and_control_network_ir.kql:95
+6.7,06_command_and_control_network_ir.kql,ACCEPT,,,06_command_and_control_network_ir.kql:114
+6.8,06_command_and_control_network_ir.kql,ACCEPT,,,06_command_and_control_network_ir.kql:127
+6.9,06_command_and_control_network_ir.kql,ACCEPT,,,06_command_and_control_network_ir.kql:141
+6.10,06_command_and_control_network_ir.kql,ACCEPT,,,06_command_and_control_network_ir.kql:154
+6.11,06_command_and_control_network_ir.kql,ACCEPT,,,06_command_and_control_network_ir.kql:168
+6.12,06_command_and_control_network_ir.kql,ACCEPT,,,06_command_and_control_network_ir.kql:182
+6.13,06_command_and_control_network_ir.kql,ACCEPT,,,06_command_and_control_network_ir.kql:197
+6.14,06_command_and_control_network_ir.kql,ACCEPT,,,06_command_and_control_network_ir.kql:212
+6.15,06_command_and_control_network_ir.kql,ACCEPT,,,06_command_and_control_network_ir.kql:227
+6.16,06_command_and_control_network_ir.kql,ACCEPT,,,06_command_and_control_network_ir.kql:247
+6.17,06_command_and_control_network_ir.kql,ACCEPT,,,06_command_and_control_network_ir.kql:261
+6.18,06_command_and_control_network_ir.kql,ACCEPT,,,06_command_and_control_network_ir.kql:292
+6.19,06_command_and_control_network_ir.kql,ACCEPT,,,06_command_and_control_network_ir.kql:313
+6.20,06_command_and_control_network_ir.kql,ACCEPT,,,06_command_and_control_network_ir.kql:327
+7.1,07_payload_and_file_activity_ir.kql,ACCEPT,,,07_payload_and_file_activity_ir.kql:19
+7.2,07_payload_and_file_activity_ir.kql,ACCEPT,,,07_payload_and_file_activity_ir.kql:34
+7.3,07_payload_and_file_activity_ir.kql,ACCEPT,,,07_payload_and_file_activity_ir.kql:49
+7.4,07_payload_and_file_activity_ir.kql,ACCEPT,,,07_payload_and_file_activity_ir.kql:64
+7.5,07_payload_and_file_activity_ir.kql,ACCEPT,,,07_payload_and_file_activity_ir.kql:78
+7.6,07_payload_and_file_activity_ir.kql,ACCEPT,,,07_payload_and_file_activity_ir.kql:93
+7.7,07_payload_and_file_activity_ir.kql,ACCEPT,,,07_payload_and_file_activity_ir.kql:107
+7.8,07_payload_and_file_activity_ir.kql,ACCEPT,,,07_payload_and_file_activity_ir.kql:122
+7.9,07_payload_and_file_activity_ir.kql,ACCEPT,,,07_payload_and_file_activity_ir.kql:137
+7.10,07_payload_and_file_activity_ir.kql,ACCEPT,,,07_payload_and_file_activity_ir.kql:153
+7.11,07_payload_and_file_activity_ir.kql,ACCEPT,,,07_payload_and_file_activity_ir.kql:175
+7.12,07_payload_and_file_activity_ir.kql,ACCEPT,,,07_payload_and_file_activity_ir.kql:196
+7.13,07_payload_and_file_activity_ir.kql,ACCEPT,,,07_payload_and_file_activity_ir.kql:212
+7.14,07_payload_and_file_activity_ir.kql,ACCEPT,,,07_payload_and_file_activity_ir.kql:226
+7.15,07_payload_and_file_activity_ir.kql,ACCEPT,,,07_payload_and_file_activity_ir.kql:241
+8.1,08_defense_evasion_and_tampering_ir.kql,ACCEPT,,,08_defense_evasion_and_tampering_ir.kql:20
+8.2,08_defense_evasion_and_tampering_ir.kql,ACCEPT,,,08_defense_evasion_and_tampering_ir.kql:34
+8.3,08_defense_evasion_and_tampering_ir.kql,ACCEPT,,,08_defense_evasion_and_tampering_ir.kql:47
+8.4,08_defense_evasion_and_tampering_ir.kql,ACCEPT,,,08_defense_evasion_and_tampering_ir.kql:61
+8.5,08_defense_evasion_and_tampering_ir.kql,ACCEPT,,,08_defense_evasion_and_tampering_ir.kql:75
+8.6,08_defense_evasion_and_tampering_ir.kql,ACCEPT,,,08_defense_evasion_and_tampering_ir.kql:89
+8.7,08_defense_evasion_and_tampering_ir.kql,ACCEPT,,,08_defense_evasion_and_tampering_ir.kql:102
+8.8,08_defense_evasion_and_tampering_ir.kql,ACCEPT,,,08_defense_evasion_and_tampering_ir.kql:117
+8.9,08_defense_evasion_and_tampering_ir.kql,ACCEPT,,,08_defense_evasion_and_tampering_ir.kql:131
+8.10,08_defense_evasion_and_tampering_ir.kql,ACCEPT,,,08_defense_evasion_and_tampering_ir.kql:146
+8.11,08_defense_evasion_and_tampering_ir.kql,ACCEPT,,,08_defense_evasion_and_tampering_ir.kql:162
+8.12,08_defense_evasion_and_tampering_ir.kql,ACCEPT,,,08_defense_evasion_and_tampering_ir.kql:179
+8.13,08_defense_evasion_and_tampering_ir.kql,ACCEPT,,,08_defense_evasion_and_tampering_ir.kql:193
+8.14,08_defense_evasion_and_tampering_ir.kql,ACCEPT,,,08_defense_evasion_and_tampering_ir.kql:208
+8.15,08_defense_evasion_and_tampering_ir.kql,ACCEPT,,,08_defense_evasion_and_tampering_ir.kql:222
+8.16,08_defense_evasion_and_tampering_ir.kql,ACCEPT,,,08_defense_evasion_and_tampering_ir.kql:237
+8.17,08_defense_evasion_and_tampering_ir.kql,ACCEPT,,,08_defense_evasion_and_tampering_ir.kql:253
+8.18,08_defense_evasion_and_tampering_ir.kql,ACCEPT,,,08_defense_evasion_and_tampering_ir.kql:268
+8.19,08_defense_evasion_and_tampering_ir.kql,ACCEPT,,,08_defense_evasion_and_tampering_ir.kql:283
+8.20,08_defense_evasion_and_tampering_ir.kql,ACCEPT,,,08_defense_evasion_and_tampering_ir.kql:299
+8.21,08_defense_evasion_and_tampering_ir.kql,ACCEPT,,,08_defense_evasion_and_tampering_ir.kql:315
+8.22,08_defense_evasion_and_tampering_ir.kql,ACCEPT,,,08_defense_evasion_and_tampering_ir.kql:329
+8.23,08_defense_evasion_and_tampering_ir.kql,ACCEPT,,,08_defense_evasion_and_tampering_ir.kql:345
+8.24,08_defense_evasion_and_tampering_ir.kql,ACCEPT,,,08_defense_evasion_and_tampering_ir.kql:360
+8.25,08_defense_evasion_and_tampering_ir.kql,ACCEPT,,,08_defense_evasion_and_tampering_ir.kql:379
+8.26,08_defense_evasion_and_tampering_ir.kql,ACCEPT,,,08_defense_evasion_and_tampering_ir.kql:398
+9.1,09_exfiltration_and_data_access_ir.kql,ACCEPT,,,09_exfiltration_and_data_access_ir.kql:19
+9.2,09_exfiltration_and_data_access_ir.kql,ACCEPT,,,09_exfiltration_and_data_access_ir.kql:33
+9.3,09_exfiltration_and_data_access_ir.kql,ACCEPT,,,09_exfiltration_and_data_access_ir.kql:48
+9.4,09_exfiltration_and_data_access_ir.kql,ACCEPT,,,09_exfiltration_and_data_access_ir.kql:62
+9.5,09_exfiltration_and_data_access_ir.kql,ACCEPT,,,09_exfiltration_and_data_access_ir.kql:75
+9.6,09_exfiltration_and_data_access_ir.kql,ACCEPT,,,09_exfiltration_and_data_access_ir.kql:88
+9.7,09_exfiltration_and_data_access_ir.kql,ACCEPT,,,09_exfiltration_and_data_access_ir.kql:101
+9.8,09_exfiltration_and_data_access_ir.kql,ACCEPT,,,09_exfiltration_and_data_access_ir.kql:115
+9.9,09_exfiltration_and_data_access_ir.kql,ACCEPT,,,09_exfiltration_and_data_access_ir.kql:129
+9.10,09_exfiltration_and_data_access_ir.kql,ACCEPT,,,09_exfiltration_and_data_access_ir.kql:143
+9.11,09_exfiltration_and_data_access_ir.kql,ACCEPT,,,09_exfiltration_and_data_access_ir.kql:164
+9.12,09_exfiltration_and_data_access_ir.kql,ACCEPT,,,09_exfiltration_and_data_access_ir.kql:178
+9.13,09_exfiltration_and_data_access_ir.kql,ACCEPT,,,09_exfiltration_and_data_access_ir.kql:192
+10.1,10_email_and_collaboration_ir.kql,ACCEPT,,,10_email_and_collaboration_ir.kql:20
+10.2,10_email_and_collaboration_ir.kql,ACCEPT,,,10_email_and_collaboration_ir.kql:33
+10.3,10_email_and_collaboration_ir.kql,ACCEPT,,,10_email_and_collaboration_ir.kql:46
+10.4,10_email_and_collaboration_ir.kql,ACCEPT,,,10_email_and_collaboration_ir.kql:59
+10.5,10_email_and_collaboration_ir.kql,ACCEPT,,,10_email_and_collaboration_ir.kql:72
+10.6,10_email_and_collaboration_ir.kql,ACCEPT,,,10_email_and_collaboration_ir.kql:97
+10.7,10_email_and_collaboration_ir.kql,ACCEPT,,,10_email_and_collaboration_ir.kql:111
+10.8,10_email_and_collaboration_ir.kql,ACCEPT,,,10_email_and_collaboration_ir.kql:125
+10.9,10_email_and_collaboration_ir.kql,TUNE,ACTIONTYPE_VALUES_UNVERIFIED,CloudAppEvents action values are tenant/connector dependent; probe the tenant for 7 days and replace broad contains with explicit in~ values.,10_email_and_collaboration_ir.kql:148; ActionType contains | 10_email_and_collaboration_ir.kql:148; ActivityType contains
+10.10,10_email_and_collaboration_ir.kql,ACCEPT,,,10_email_and_collaboration_ir.kql:153
+10.11,10_email_and_collaboration_ir.kql,ACCEPT,,,10_email_and_collaboration_ir.kql:168
+10.12,10_email_and_collaboration_ir.kql,ACCEPT,,,10_email_and_collaboration_ir.kql:183
+10.13,10_email_and_collaboration_ir.kql,ACCEPT,,,10_email_and_collaboration_ir.kql:196
+10.14,10_email_and_collaboration_ir.kql,ACCEPT,,,10_email_and_collaboration_ir.kql:220
+10.15,10_email_and_collaboration_ir.kql,ACCEPT,,,10_email_and_collaboration_ir.kql:253
+10.16,10_email_and_collaboration_ir.kql,ACCEPT,,,10_email_and_collaboration_ir.kql:278
+10.17,10_email_and_collaboration_ir.kql,ACCEPT,,,10_email_and_collaboration_ir.kql:304
+11.1,11_cloud_and_saas_ir.kql,TUNE,CD_OUTPUT_NO_TIMESTAMP; CD_SNAPSHOT_SOURCE,"CustomDetection-Ready summarize output has no Timestamp column. Add `Timestamp = max(Timestamp)` or `bin(Timestamp, 1h)` in the by clause, or reclassify Hunting-Only. Standard section 4 requires Timestamp in the projection. | OAuthAppInfo is an inventory snapshot, not a per-event source. Standard section 4 lists inventory queries as Hunting-Only. Reclassify or pivot to an event table.",11_cloud_and_saas_ir.kql:28; summarize output lacks Timestamp | 11_cloud_and_saas_ir.kql:25; table OAuthAppInfo
+11.2,11_cloud_and_saas_ir.kql,TUNE,CD_SNAPSHOT_SOURCE,"OAuthAppInfo is an inventory snapshot, not a per-event source. Standard section 4 lists inventory queries as Hunting-Only. Reclassify or pivot to an event table.",11_cloud_and_saas_ir.kql:38; table OAuthAppInfo
+11.3,11_cloud_and_saas_ir.kql,TUNE,CD_OUTPUT_NO_TIMESTAMP; ACTIONTYPE_VALUES_UNVERIFIED,"CustomDetection-Ready summarize output has no Timestamp column. Add `Timestamp = max(Timestamp)` or `bin(Timestamp, 1h)` in the by clause, or reclassify Hunting-Only. Standard section 4 requires Timestamp in the projection. | CloudAppEvents action values are tenant/connector dependent (docs gap 7, TUNING 2.7). Run the 7-day action probe, then pin exact values with in~ or reclassify Hunting-Only.",11_cloud_and_saas_ir.kql:54; summarize output lacks Timestamp | 11_cloud_and_saas_ir.kql:53; ActionType contains | 11_cloud_and_saas_ir.kql:53; ActivityType contains
+11.4,11_cloud_and_saas_ir.kql,TUNE,CD_OUTPUT_NO_TIMESTAMP; ACTIONTYPE_VALUES_UNVERIFIED,"CustomDetection-Ready summarize output has no Timestamp column. Add `Timestamp = max(Timestamp)` or `bin(Timestamp, 1h)` in the by clause, or reclassify Hunting-Only. Standard section 4 requires Timestamp in the projection. | CloudAppEvents action values are tenant/connector dependent (docs gap 7, TUNING 2.7). Run the 7-day action probe, then pin exact values with in~ or reclassify Hunting-Only.",11_cloud_and_saas_ir.kql:67; summarize output lacks Timestamp | 11_cloud_and_saas_ir.kql:66; ActionType contains | 11_cloud_and_saas_ir.kql:66; ActivityType contains
+11.5,11_cloud_and_saas_ir.kql,TUNE,CD_OUTPUT_NO_TIMESTAMP; ACTIONTYPE_VALUES_UNVERIFIED,"CustomDetection-Ready summarize output has no Timestamp column. Add `Timestamp = max(Timestamp)` or `bin(Timestamp, 1h)` in the by clause, or reclassify Hunting-Only. Standard section 4 requires Timestamp in the projection. | CloudAppEvents action values are tenant/connector dependent (docs gap 7, TUNING 2.7). Run the 7-day action probe, then pin exact values with in~ or reclassify Hunting-Only.",11_cloud_and_saas_ir.kql:80; summarize output lacks Timestamp | 11_cloud_and_saas_ir.kql:79; ActionType contains | 11_cloud_and_saas_ir.kql:79; ActivityType contains
+11.6,11_cloud_and_saas_ir.kql,TUNE,CD_OUTPUT_NO_TIMESTAMP; ACTIONTYPE_VALUES_UNVERIFIED,"CustomDetection-Ready summarize output has no Timestamp column. Add `Timestamp = max(Timestamp)` or `bin(Timestamp, 1h)` in the by clause, or reclassify Hunting-Only. Standard section 4 requires Timestamp in the projection. | CloudAppEvents action values are tenant/connector dependent (docs gap 7, TUNING 2.7). Run the 7-day action probe, then pin exact values with in~ or reclassify Hunting-Only.",11_cloud_and_saas_ir.kql:94; summarize output lacks Timestamp | 11_cloud_and_saas_ir.kql:93; IPCategory has_any
+11.7,11_cloud_and_saas_ir.kql,ACCEPT,,,11_cloud_and_saas_ir.kql:98
+11.8,11_cloud_and_saas_ir.kql,ACCEPT,,,11_cloud_and_saas_ir.kql:118
+11.9,11_cloud_and_saas_ir.kql,ACCEPT,,,11_cloud_and_saas_ir.kql:137
+11.10,11_cloud_and_saas_ir.kql,TUNE,CD_OUTPUT_NO_TIMESTAMP,"CustomDetection-Ready summarize output has no Timestamp column. Add `Timestamp = max(Timestamp)` or `bin(Timestamp, 1h)` in the by clause, or reclassify Hunting-Only. Standard section 4 requires Timestamp in the projection.",11_cloud_and_saas_ir.kql:160; summarize output lacks Timestamp
+11.11,11_cloud_and_saas_ir.kql,REJECT,SCHEMA_TYPE_MISMATCH; CD_OUTPUT_NO_TIMESTAMP,"GraphAPIAuditEvents.ResponseStatusCode is string. Use `toint(ResponseStatusCode) >= 400`. | CustomDetection-Ready summarize output has no Timestamp column. Add `Timestamp = max(Timestamp)` or `bin(Timestamp, 1h)` in the by clause, or reclassify Hunting-Only. Standard section 4 requires Timestamp in the projection.",11_cloud_and_saas_ir.kql:172; ResponseStatusCode >= 400 | 11_cloud_and_saas_ir.kql:173; summarize output lacks Timestamp
+11.12,11_cloud_and_saas_ir.kql,TUNE,CD_OUTPUT_NO_TIMESTAMP; ACTIONTYPE_VALUES_UNVERIFIED,"CustomDetection-Ready summarize output has no Timestamp column. Add `Timestamp = max(Timestamp)` or `bin(Timestamp, 1h)` in the by clause, or reclassify Hunting-Only. Standard section 4 requires Timestamp in the projection. | CloudAuditEvents action values are tenant/connector dependent (docs gap 7, TUNING 2.7). Run the 7-day action probe, then pin exact values with in~ or reclassify Hunting-Only.",11_cloud_and_saas_ir.kql:186; summarize output lacks Timestamp | 11_cloud_and_saas_ir.kql:185; OperationName contains | 11_cloud_and_saas_ir.kql:185; ActionType contains
+11.13,11_cloud_and_saas_ir.kql,TUNE,CD_OUTPUT_NO_TIMESTAMP; ACTIONTYPE_VALUES_UNVERIFIED,"CustomDetection-Ready summarize output has no Timestamp column. Add `Timestamp = max(Timestamp)` or `bin(Timestamp, 1h)` in the by clause, or reclassify Hunting-Only. Standard section 4 requires Timestamp in the projection. | CloudKeyVaultEvents action values are tenant/connector dependent (docs gap 7, TUNING 2.7). Run the 7-day action probe, then pin exact values with in~ or reclassify Hunting-Only.",11_cloud_and_saas_ir.kql:199; summarize output lacks Timestamp | 11_cloud_and_saas_ir.kql:198; ActivityName contains
+11.14,11_cloud_and_saas_ir.kql,TUNE,CD_OUTPUT_NO_TIMESTAMP,"CustomDetection-Ready summarize output has no Timestamp column. Add `Timestamp = max(Timestamp)` or `bin(Timestamp, 1h)` in the by clause, or reclassify Hunting-Only. Standard section 4 requires Timestamp in the projection.",11_cloud_and_saas_ir.kql:212; summarize output lacks Timestamp
+11.15,11_cloud_and_saas_ir.kql,TUNE,CD_OUTPUT_NO_TIMESTAMP,"CustomDetection-Ready summarize output has no Timestamp column. Add `Timestamp = max(Timestamp)` or `bin(Timestamp, 1h)` in the by clause, or reclassify Hunting-Only. Standard section 4 requires Timestamp in the projection.",11_cloud_and_saas_ir.kql:224; summarize output lacks Timestamp
+11.16,11_cloud_and_saas_ir.kql,ACCEPT,,,11_cloud_and_saas_ir.kql:229
+11.17,11_cloud_and_saas_ir.kql,ACCEPT,,,11_cloud_and_saas_ir.kql:251
+12.1,12_ransomware_and_destructive_ir.kql,ACCEPT,,,12_ransomware_and_destructive_ir.kql:19
+12.2,12_ransomware_and_destructive_ir.kql,ACCEPT,,,12_ransomware_and_destructive_ir.kql:34
+12.3,12_ransomware_and_destructive_ir.kql,ACCEPT,,,12_ransomware_and_destructive_ir.kql:47
+12.4,12_ransomware_and_destructive_ir.kql,ACCEPT,,,12_ransomware_and_destructive_ir.kql:61
+12.5,12_ransomware_and_destructive_ir.kql,ACCEPT,,,12_ransomware_and_destructive_ir.kql:75
+12.6,12_ransomware_and_destructive_ir.kql,ACCEPT,,,12_ransomware_and_destructive_ir.kql:89
+12.7,12_ransomware_and_destructive_ir.kql,ACCEPT,,,12_ransomware_and_destructive_ir.kql:104
+12.8,12_ransomware_and_destructive_ir.kql,ACCEPT,,,12_ransomware_and_destructive_ir.kql:118
+12.9,12_ransomware_and_destructive_ir.kql,ACCEPT,,,12_ransomware_and_destructive_ir.kql:132
+12.10,12_ransomware_and_destructive_ir.kql,ACCEPT,,,12_ransomware_and_destructive_ir.kql:145
+12.11,12_ransomware_and_destructive_ir.kql,ACCEPT,,,12_ransomware_and_destructive_ir.kql:159
+12.12,12_ransomware_and_destructive_ir.kql,ACCEPT,,,12_ransomware_and_destructive_ir.kql:187
+13.1,13_vulnerability_and_exploitation_ir.kql,ACCEPT,,,13_vulnerability_and_exploitation_ir.kql:21
+13.2,13_vulnerability_and_exploitation_ir.kql,ACCEPT,,,13_vulnerability_and_exploitation_ir.kql:34
+13.3,13_vulnerability_and_exploitation_ir.kql,ACCEPT,,,13_vulnerability_and_exploitation_ir.kql:53
+13.4,13_vulnerability_and_exploitation_ir.kql,ACCEPT,,,13_vulnerability_and_exploitation_ir.kql:73
+13.5,13_vulnerability_and_exploitation_ir.kql,ACCEPT,,,13_vulnerability_and_exploitation_ir.kql:95
+13.6,13_vulnerability_and_exploitation_ir.kql,ACCEPT,,,13_vulnerability_and_exploitation_ir.kql:108
+13.7,13_vulnerability_and_exploitation_ir.kql,ACCEPT,,,13_vulnerability_and_exploitation_ir.kql:127
+13.8,13_vulnerability_and_exploitation_ir.kql,ACCEPT,,,13_vulnerability_and_exploitation_ir.kql:141
+13.9,13_vulnerability_and_exploitation_ir.kql,ACCEPT,,,13_vulnerability_and_exploitation_ir.kql:155
+13.10,13_vulnerability_and_exploitation_ir.kql,ACCEPT,,,13_vulnerability_and_exploitation_ir.kql:169
+13.11,13_vulnerability_and_exploitation_ir.kql,ACCEPT,,,13_vulnerability_and_exploitation_ir.kql:183
+13.12,13_vulnerability_and_exploitation_ir.kql,ACCEPT,,,13_vulnerability_and_exploitation_ir.kql:198
+13.13,13_vulnerability_and_exploitation_ir.kql,ACCEPT,,,13_vulnerability_and_exploitation_ir.kql:213
+13.14,13_vulnerability_and_exploitation_ir.kql,ACCEPT,,,13_vulnerability_and_exploitation_ir.kql:230
+13.15,13_vulnerability_and_exploitation_ir.kql,ACCEPT,,,13_vulnerability_and_exploitation_ir.kql:259
+13.16,13_vulnerability_and_exploitation_ir.kql,ACCEPT,,,13_vulnerability_and_exploitation_ir.kql:282
+14.1,14_software_inventory_and_change_ir.kql,ACCEPT,,,14_software_inventory_and_change_ir.kql:34
+14.2,14_software_inventory_and_change_ir.kql,ACCEPT,,,14_software_inventory_and_change_ir.kql:51
+14.3,14_software_inventory_and_change_ir.kql,ACCEPT,,,14_software_inventory_and_change_ir.kql:73
+14.4,14_software_inventory_and_change_ir.kql,ACCEPT,,,14_software_inventory_and_change_ir.kql:101
+14.5,14_software_inventory_and_change_ir.kql,ACCEPT,,,14_software_inventory_and_change_ir.kql:120
+14.6,14_software_inventory_and_change_ir.kql,ACCEPT,,,14_software_inventory_and_change_ir.kql:141
+14.7,14_software_inventory_and_change_ir.kql,ACCEPT,,,14_software_inventory_and_change_ir.kql:161
+14.8,14_software_inventory_and_change_ir.kql,ACCEPT,,,14_software_inventory_and_change_ir.kql:177
+14.9,14_software_inventory_and_change_ir.kql,ACCEPT,,,14_software_inventory_and_change_ir.kql:193
+14.10,14_software_inventory_and_change_ir.kql,ACCEPT,,,14_software_inventory_and_change_ir.kql:221
+14.11,14_software_inventory_and_change_ir.kql,ACCEPT,,,14_software_inventory_and_change_ir.kql:239
+14.12,14_software_inventory_and_change_ir.kql,ACCEPT,,,14_software_inventory_and_change_ir.kql:262
+14.13,14_software_inventory_and_change_ir.kql,ACCEPT,,,14_software_inventory_and_change_ir.kql:278
+14.14,14_software_inventory_and_change_ir.kql,ACCEPT,,,14_software_inventory_and_change_ir.kql:294
+14.15,14_software_inventory_and_change_ir.kql,ACCEPT,,,14_software_inventory_and_change_ir.kql:311
+14.16,14_software_inventory_and_change_ir.kql,ACCEPT,,,14_software_inventory_and_change_ir.kql:334
+14.17,14_software_inventory_and_change_ir.kql,ACCEPT,,,14_software_inventory_and_change_ir.kql:361
+14.18,14_software_inventory_and_change_ir.kql,ACCEPT,,,14_software_inventory_and_change_ir.kql:387
+15.1,15_ioc_hunting_and_prevalence_ir.kql,ACCEPT,,,15_ioc_hunting_and_prevalence_ir.kql:30
+15.2,15_ioc_hunting_and_prevalence_ir.kql,ACCEPT,,,15_ioc_hunting_and_prevalence_ir.kql:49
+15.3,15_ioc_hunting_and_prevalence_ir.kql,ACCEPT,,,15_ioc_hunting_and_prevalence_ir.kql:71
+15.4,15_ioc_hunting_and_prevalence_ir.kql,ACCEPT,,,15_ioc_hunting_and_prevalence_ir.kql:86
+15.5,15_ioc_hunting_and_prevalence_ir.kql,ACCEPT,,,15_ioc_hunting_and_prevalence_ir.kql:107
+15.6,15_ioc_hunting_and_prevalence_ir.kql,ACCEPT,,,15_ioc_hunting_and_prevalence_ir.kql:125
+15.7,15_ioc_hunting_and_prevalence_ir.kql,ACCEPT,,,15_ioc_hunting_and_prevalence_ir.kql:149
+15.8,15_ioc_hunting_and_prevalence_ir.kql,ACCEPT,,,15_ioc_hunting_and_prevalence_ir.kql:167
+15.9,15_ioc_hunting_and_prevalence_ir.kql,ACCEPT,,,15_ioc_hunting_and_prevalence_ir.kql:183
+15.10,15_ioc_hunting_and_prevalence_ir.kql,ACCEPT,,,15_ioc_hunting_and_prevalence_ir.kql:206
+15.11,15_ioc_hunting_and_prevalence_ir.kql,ACCEPT,,,15_ioc_hunting_and_prevalence_ir.kql:223
+15.12,15_ioc_hunting_and_prevalence_ir.kql,TUNE,PLACEHOLDER_IOC,"IOC list holds placeholder values (0000... hash, 203.0.113.x, example.invalid). Replace with incident IOCs and add a Tuning comment; as written the query cannot hit.",15_ioc_hunting_and_prevalence_ir.kql:258; placeholder IOC
+15.13,15_ioc_hunting_and_prevalence_ir.kql,TUNE,PLACEHOLDER_IOC,"IOC list holds placeholder values (0000... hash, 203.0.113.x, example.invalid). Replace with incident IOCs and add a Tuning comment; as written the query cannot hit.",15_ioc_hunting_and_prevalence_ir.kql:274; placeholder IOC
+15.14,15_ioc_hunting_and_prevalence_ir.kql,TUNE,PLACEHOLDER_IOC,"IOC list holds placeholder values (0000... hash, 203.0.113.x, example.invalid). Replace with incident IOCs and add a Tuning comment; as written the query cannot hit.",15_ioc_hunting_and_prevalence_ir.kql:292; placeholder IOC
+15.15,15_ioc_hunting_and_prevalence_ir.kql,ACCEPT,,,15_ioc_hunting_and_prevalence_ir.kql:324
+15.16,15_ioc_hunting_and_prevalence_ir.kql,TUNE,PLACEHOLDER_IOC,"IOC list holds placeholder values (0000... hash, 203.0.113.x, example.invalid). Replace with incident IOCs and add a Tuning comment; as written the query cannot hit.",15_ioc_hunting_and_prevalence_ir.kql:347; placeholder IOC
+15.17,15_ioc_hunting_and_prevalence_ir.kql,ACCEPT,,,15_ioc_hunting_and_prevalence_ir.kql:377
+16.1,16_advanced_correlation_and_anomaly_ir.kql,ACCEPT,,,16_advanced_correlation_and_anomaly_ir.kql:20
+16.2,16_advanced_correlation_and_anomaly_ir.kql,ACCEPT,,,16_advanced_correlation_and_anomaly_ir.kql:52
+16.3,16_advanced_correlation_and_anomaly_ir.kql,ACCEPT,,,16_advanced_correlation_and_anomaly_ir.kql:79
+16.4,16_advanced_correlation_and_anomaly_ir.kql,ACCEPT,,,16_advanced_correlation_and_anomaly_ir.kql:115
+16.5,16_advanced_correlation_and_anomaly_ir.kql,ACCEPT,,,16_advanced_correlation_and_anomaly_ir.kql:145
+16.6,16_advanced_correlation_and_anomaly_ir.kql,ACCEPT,,,16_advanced_correlation_and_anomaly_ir.kql:178
+16.7,16_advanced_correlation_and_anomaly_ir.kql,ACCEPT,,,16_advanced_correlation_and_anomaly_ir.kql:204
+16.8,16_advanced_correlation_and_anomaly_ir.kql,ACCEPT,,,16_advanced_correlation_and_anomaly_ir.kql:226
+16.9,16_advanced_correlation_and_anomaly_ir.kql,ACCEPT,,,16_advanced_correlation_and_anomaly_ir.kql:250
+16.10,16_advanced_correlation_and_anomaly_ir.kql,ACCEPT,,,16_advanced_correlation_and_anomaly_ir.kql:274
+16.11,16_advanced_correlation_and_anomaly_ir.kql,ACCEPT,,,16_advanced_correlation_and_anomaly_ir.kql:300
+16.12,16_advanced_correlation_and_anomaly_ir.kql,ACCEPT,,,16_advanced_correlation_and_anomaly_ir.kql:333
+16.13,16_advanced_correlation_and_anomaly_ir.kql,TUNE,PLACEHOLDER_IOC,"IOC list holds placeholder values (0000... hash, 203.0.113.x, example.invalid). Replace with incident IOCs and add a Tuning comment; as written the query cannot hit.",16_advanced_correlation_and_anomaly_ir.kql:392; placeholder IOC
+16.14,16_advanced_correlation_and_anomaly_ir.kql,ACCEPT,,,16_advanced_correlation_and_anomaly_ir.kql:427
+17.1,17_triage_timeline_and_incident_scope_ir.kql,ACCEPT,,,17_triage_timeline_and_incident_scope_ir.kql:14
+17.2,17_triage_timeline_and_incident_scope_ir.kql,ACCEPT,,,17_triage_timeline_and_incident_scope_ir.kql:48
+17.3,17_triage_timeline_and_incident_scope_ir.kql,ACCEPT,,,17_triage_timeline_and_incident_scope_ir.kql:74
+17.4,17_triage_timeline_and_incident_scope_ir.kql,ACCEPT,,,17_triage_timeline_and_incident_scope_ir.kql:104
+17.5,17_triage_timeline_and_incident_scope_ir.kql,ACCEPT,,,17_triage_timeline_and_incident_scope_ir.kql:123
+17.6,17_triage_timeline_and_incident_scope_ir.kql,ACCEPT,,,17_triage_timeline_and_incident_scope_ir.kql:141
+17.7,17_triage_timeline_and_incident_scope_ir.kql,ACCEPT,,,17_triage_timeline_and_incident_scope_ir.kql:160
+17.8,17_triage_timeline_and_incident_scope_ir.kql,ACCEPT,,,17_triage_timeline_and_incident_scope_ir.kql:177
+17.9,17_triage_timeline_and_incident_scope_ir.kql,ACCEPT,,,17_triage_timeline_and_incident_scope_ir.kql:204
+17.10,17_triage_timeline_and_incident_scope_ir.kql,ACCEPT,,,17_triage_timeline_and_incident_scope_ir.kql:222
+17.11,17_triage_timeline_and_incident_scope_ir.kql,ACCEPT,,,17_triage_timeline_and_incident_scope_ir.kql:252
+17.12,17_triage_timeline_and_incident_scope_ir.kql,ACCEPT,,,17_triage_timeline_and_incident_scope_ir.kql:301
+18.1,18_cloud_workload_exposure_and_behavior_ir.kql,ACCEPT,,,18_cloud_workload_exposure_and_behavior_ir.kql:19
+18.2,18_cloud_workload_exposure_and_behavior_ir.kql,ACCEPT,,,18_cloud_workload_exposure_and_behavior_ir.kql:32
+18.3,18_cloud_workload_exposure_and_behavior_ir.kql,ACCEPT,,,18_cloud_workload_exposure_and_behavior_ir.kql:46
+18.4,18_cloud_workload_exposure_and_behavior_ir.kql,ACCEPT,,,18_cloud_workload_exposure_and_behavior_ir.kql:61
+18.5,18_cloud_workload_exposure_and_behavior_ir.kql,ACCEPT,,,18_cloud_workload_exposure_and_behavior_ir.kql:74
+18.6,18_cloud_workload_exposure_and_behavior_ir.kql,ACCEPT,,,18_cloud_workload_exposure_and_behavior_ir.kql:88
+18.7,18_cloud_workload_exposure_and_behavior_ir.kql,ACCEPT,,,18_cloud_workload_exposure_and_behavior_ir.kql:101
+18.8,18_cloud_workload_exposure_and_behavior_ir.kql,ACCEPT,,,18_cloud_workload_exposure_and_behavior_ir.kql:114
+18.9,18_cloud_workload_exposure_and_behavior_ir.kql,ACCEPT,,,18_cloud_workload_exposure_and_behavior_ir.kql:128
+18.10,18_cloud_workload_exposure_and_behavior_ir.kql,ACCEPT,,,18_cloud_workload_exposure_and_behavior_ir.kql:141
+18.11,18_cloud_workload_exposure_and_behavior_ir.kql,ACCEPT,,,18_cloud_workload_exposure_and_behavior_ir.kql:155
+18.12,18_cloud_workload_exposure_and_behavior_ir.kql,TUNE,JOIN_KEY_FRAGILE,Join on exact ProcessCommandLine between AlertEvidence and process telemetry is brittle. Join on DeviceId plus SHA256 or FileName with a tight time window.,18_cloud_workload_exposure_and_behavior_ir.kql:189; join on ProcessCommandLine
+18.13,18_cloud_workload_exposure_and_behavior_ir.kql,ACCEPT,,,18_cloud_workload_exposure_and_behavior_ir.kql:195
+18.14,18_cloud_workload_exposure_and_behavior_ir.kql,TUNE,CD_SNAPSHOT_SOURCE,"DeviceInfo is an inventory snapshot, not a per-event source. Standard section 4 lists inventory queries as Hunting-Only. Reclassify or pivot to an event table.",18_cloud_workload_exposure_and_behavior_ir.kql:221; table DeviceInfo
+18.15,18_cloud_workload_exposure_and_behavior_ir.kql,ACCEPT,,,18_cloud_workload_exposure_and_behavior_ir.kql:229
+18.16,18_cloud_workload_exposure_and_behavior_ir.kql,ACCEPT,,,18_cloud_workload_exposure_and_behavior_ir.kql:242
+18.17,18_cloud_workload_exposure_and_behavior_ir.kql,ACCEPT,,,18_cloud_workload_exposure_and_behavior_ir.kql:261
+18.18,18_cloud_workload_exposure_and_behavior_ir.kql,ACCEPT,,,18_cloud_workload_exposure_and_behavior_ir.kql:278
+18.19,18_cloud_workload_exposure_and_behavior_ir.kql,ACCEPT,,,18_cloud_workload_exposure_and_behavior_ir.kql:297
+18.20,18_cloud_workload_exposure_and_behavior_ir.kql,ACCEPT,,,18_cloud_workload_exposure_and_behavior_ir.kql:310
+18.21,18_cloud_workload_exposure_and_behavior_ir.kql,ACCEPT,,,18_cloud_workload_exposure_and_behavior_ir.kql:323
+18.22,18_cloud_workload_exposure_and_behavior_ir.kql,TUNE,CD_SNAPSHOT_SOURCE,"AgentsInfo is an inventory snapshot, not a per-event source. Standard section 4 lists inventory queries as Hunting-Only. Reclassify or pivot to an event table.",18_cloud_workload_exposure_and_behavior_ir.kql:342; table AgentsInfo
+18.23,18_cloud_workload_exposure_and_behavior_ir.kql,TUNE,CD_SNAPSHOT_SOURCE,"AgentsInfo is an inventory snapshot, not a per-event source. Standard section 4 lists inventory queries as Hunting-Only. Reclassify or pivot to an event table.",18_cloud_workload_exposure_and_behavior_ir.kql:355; table AgentsInfo
+18.24,18_cloud_workload_exposure_and_behavior_ir.kql,ACCEPT,,,18_cloud_workload_exposure_and_behavior_ir.kql:363

@@ -1,0 +1,277 @@
+// ============================================================================
+// File: 01_identity_and_access_ir.kql
+// Domain: Entra ID, identity provider, and authentication
+// Purpose: Identity and access incident response hunts for Microsoft Defender
+//          XDR Advanced Hunting.
+// Design rules:
+//   - Defender XDR Advanced Hunting tables only, per schema/xdr_tables.json.
+//   - Every query filters on Timestamp with ago() or a StartTime variable.
+//   - One query per block, two blank lines between blocks.
+//   - No containment actions, automatic response logic, or Sentinel tables.
+//   - CustomDetection-Ready queries use one table and no join or union.
+// Classification summary:
+//   CustomDetection-Ready: 12
+//   Hunting-Only: 6
+// Tier summary: T1=2, T2=12, T3=3, T4=1
+// ============================================================================
+
+
+// Query 1.1 [Tier 1]: Failed sign-in spikes by user, IP, and application
+// Classification: CustomDetection-Ready
+// What it catches: Accounts and source IPs with a high volume of failed interactive sign-ins.
+// MITRE ATT&CK: T1110.003, T1078
+// Tuning: Raise the failure threshold for tenants with shared egress IPs or service accounts.
+// ----------------------------------------------------------------------------
+AADSignInEventsBeta
+| where Timestamp >= ago(7d)
+| where ErrorCode != 0
+| summarize Failures = count(), Timestamp = max(Timestamp), FirstSeen = min(Timestamp), LastSeen = max(Timestamp) by AccountUpn, IPAddress, Application
+| where Failures >= 10
+| order by Failures desc
+
+
+// Query 1.2 [Tier 2]: Password spray across many accounts from few IPs
+// Classification: CustomDetection-Ready
+// What it catches: Source IPs failing sign-ins against many distinct accounts in a short window.
+// MITRE ATT&CK: T1110.003, T1110.001
+// Tuning: Adjust the account and failure thresholds for tenant size and shared NAT ranges.
+// ----------------------------------------------------------------------------
+AADSignInEventsBeta
+| where Timestamp >= ago(7d)
+| where ErrorCode != 0
+| summarize FailedAccounts = dcount(AccountUpn), Failures = count(), Accounts = make_set(AccountUpn, 20), Timestamp = max(Timestamp) by IPAddress
+| where FailedAccounts >= 10 and Failures >= 20
+| order by FailedAccounts desc
+
+
+// Query 1.3 [Tier 3]: Successful sign-in after repeated failures from the same IP
+// Classification: Hunting-Only
+// What it catches: A source IP that fails several times for an account and then succeeds within one hour.
+// MITRE ATT&CK: T1110.003, T1078
+// Tuning: Review legitimate password-reset and travel patterns before escalating.
+// ----------------------------------------------------------------------------
+let StartTime = ago(7d);
+let failures = AADSignInEventsBeta
+    | where Timestamp >= StartTime
+    | where ErrorCode != 0
+    | summarize FailureCount = count(), FirstFailure = min(Timestamp), LastFailure = max(Timestamp) by AccountUpn, IPAddress
+    | where FailureCount >= 5;
+let successes = AADSignInEventsBeta
+    | where Timestamp >= StartTime
+    | where ErrorCode == 0
+    | project SuccessTime = Timestamp, AccountUpn, IPAddress, Application, Country, SessionId, ReportId;
+successes
+| join kind=inner failures on AccountUpn, IPAddress
+| where SuccessTime >= LastFailure and SuccessTime <= LastFailure + 1h
+| project SuccessTime, AccountUpn, IPAddress, Application, Country, SessionId, ReportId, FailureCount, FirstFailure, LastFailure
+| order by SuccessTime desc
+
+
+// Query 1.4 [Tier 2]: Impossible travel or multi-country sign-ins in one hour
+// Classification: CustomDetection-Ready
+// What it catches: Accounts with successful sign-ins from multiple countries in the same hour bucket.
+// MITRE ATT&CK: T1078, T1556
+// Tuning: VPN and mobile carrier egress can create multi-country clusters; exclude known ranges.
+// ----------------------------------------------------------------------------
+AADSignInEventsBeta
+| where Timestamp >= ago(7d)
+| where ErrorCode == 0 and isnotempty(Country)
+| summarize Countries = dcount(Country), Cities = dcount(City), IPs = dcount(IPAddress), CountryList = make_set(Country, 10), IPList = make_set(IPAddress, 10), FirstSeen = min(Timestamp), LastSeen = max(Timestamp) by AccountUpn, bin(Timestamp, 1h)
+| where Countries >= 2
+| order by Countries desc, IPs desc
+
+
+// Query 1.5 [Tier 3]: Sign-ins from countries that are rare in the tenant
+// Classification: Hunting-Only
+// What it catches: Detailed sign-in events from countries used by very few accounts in the last 30 days.
+// MITRE ATT&CK: T1078, T1133
+// Tuning: Set the tenant user threshold after reviewing normal travel and partner countries.
+// ----------------------------------------------------------------------------
+let StartTime = ago(30d);
+let countryUsers = AADSignInEventsBeta
+    | where Timestamp >= StartTime
+    | where ErrorCode == 0 and isnotempty(Country)
+    | summarize Users = dcount(AccountUpn) by Country;
+AADSignInEventsBeta
+| where Timestamp >= StartTime
+| where ErrorCode == 0 and isnotempty(Country)
+| join kind=inner countryUsers on Country
+| where Users <= 3
+| project Timestamp, AccountUpn, IPAddress, Country, City, Application, UserAgent, RiskLevelAggregated, ReportId
+| order by Timestamp desc
+
+
+// Query 1.6 [Tier 2]: Legacy authentication and single-factor client sign-ins
+// Classification: CustomDetection-Ready
+// What it catches: Sign-ins using legacy client protocols or single-factor authentication without a modern client.
+// MITRE ATT&CK: T1110, T1078
+// Tuning: Confirm the ClientAppUsed inventory in your tenant; some line-of-business apps use legacy flows.
+// ----------------------------------------------------------------------------
+AADSignInEventsBeta
+| where Timestamp >= ago(7d)
+| where ClientAppUsed in~ ("Other clients", "IMAP", "POP", "SMTP", "Authenticated SMTP") or (AuthenticationRequirement =~ "singleFactorAuthentication" and ClientAppUsed !in~ ("Browser", "Mobile Apps and Desktop clients"))
+| summarize Attempts = count(), Successes = countif(ErrorCode == 0), Accounts = dcount(AccountUpn), IPs = dcount(IPAddress), Timestamp = max(Timestamp) by ClientAppUsed, AuthenticationRequirement, Application
+| order by Attempts desc
+
+
+// Query 1.7 [Tier 2]: MFA fatigue or denied MFA prompts
+// Classification: CustomDetection-Ready
+// What it catches: Accounts receiving repeated denied or timed-out MFA prompts from the same source IP.
+// MITRE ATT&CK: T1621, T1110
+// Tuning: ErrorCode 500121 is the common MFA denied code; validate in your tenant.
+// ----------------------------------------------------------------------------
+AADSignInEventsBeta
+| where Timestamp >= ago(7d)
+| where ErrorCode == 500121 or AuthenticationProcessingDetails contains "denied" or AuthenticationProcessingDetails contains "timed out"
+| summarize DeniedPrompts = count(), Accounts = dcount(AccountUpn), IPs = dcount(IPAddress), Apps = make_set(Application, 5), FirstSeen = min(Timestamp), LastSeen = max(Timestamp), Timestamp = max(Timestamp) by AccountUpn, IPAddress
+| where DeniedPrompts >= 3
+| order by DeniedPrompts desc
+
+
+// Query 1.8 [Tier 2]: MFA registration or authentication method changes
+// Classification: Hunting-Only
+// What it catches: Cloud app audit events that change MFA or authentication method settings.
+// MITRE ATT&CK: T1098.005, T1556
+// Tuning: Kept Hunting-Only until a 30-day tenant ActionType probe verifies exact CloudAppEvents action names; replace contains with pinned in~ values.
+// ----------------------------------------------------------------------------
+CloudAppEvents
+| where Timestamp >= ago(30d)
+| where ActionType contains "authentication method" or ActionType contains "MFA" or ActivityType contains "authentication method" or ActivityType contains "MFA" or ActionType contains "security info"
+| summarize Events = count(), Accounts = dcount(AccountObjectId), FirstSeen = min(Timestamp), LastSeen = max(Timestamp), Timestamp = max(Timestamp) by ActionType, ActivityType, AccountObjectId, AccountDisplayName, IPAddress, CountryCode
+| order by LastSeen desc
+
+
+// Query 1.9 [Tier 2]: Token or session used from multiple IPs in one hour
+// Classification: CustomDetection-Ready
+// What it catches: A single session ID observed from multiple IP addresses within the same hour.
+// MITRE ATT&CK: T1550.001, T1078
+// Tuning: Some proxies and mobile handoffs change IP; compare against corporate egress ranges.
+// ----------------------------------------------------------------------------
+AADSignInEventsBeta
+| where Timestamp >= ago(7d)
+| where ErrorCode == 0 and isnotempty(SessionId)
+| summarize IPs = dcount(IPAddress), Countries = dcount(Country), Applications = dcount(Application), IPList = make_set(IPAddress, 10), CountryList = make_set(Country, 10) by AccountUpn, SessionId, bin(Timestamp, 1h)
+| where IPs >= 2
+| order by IPs desc
+
+
+// Query 1.10 [Tier 2]: Risky sign-ins reported by Entra ID
+// Classification: CustomDetection-Ready
+// What it catches: Medium and high risk sign-ins with their risk state and source geography.
+// MITRE ATT&CK: T1078, T1110
+// Tuning: RiskLevelAggregated 50 and 100 and RiskState 4 represent medium/high and atRisk; verify in the tenant.
+// ----------------------------------------------------------------------------
+AADSignInEventsBeta
+| where Timestamp >= ago(7d)
+| where RiskLevelAggregated in (50, 100) or RiskState == 4
+| summarize SignIns = count(), Accounts = dcount(AccountUpn), IPs = dcount(IPAddress), Timestamp = max(Timestamp) by RiskLevelAggregated, RiskState, RiskDetails, Country, Application
+| order by SignIns desc
+
+
+// Query 1.11 [Tier 1]: Guest and external user sign-ins
+// Classification: CustomDetection-Ready
+// What it catches: Successful and failed sign-ins by guest or external accounts.
+// MITRE ATT&CK: T1078.004
+// Tuning: Review partner and B2B collaboration accounts before treating as suspicious.
+// ----------------------------------------------------------------------------
+AADSignInEventsBeta
+| where Timestamp >= ago(7d)
+| where IsGuestUser == true or IsExternalUser == 1
+| summarize SignIns = count(), Successes = countif(ErrorCode == 0), Apps = make_set(Application, 10), IPs = make_set(IPAddress, 10), Timestamp = max(Timestamp) by AccountUpn, IsGuestUser, IsExternalUser
+| order by SignIns desc
+
+
+// Query 1.12 [Tier 2]: Service principal sign-in anomalies
+// Classification: CustomDetection-Ready
+// What it catches: Service principal sign-ins with failures or activity from multiple countries.
+// MITRE ATT&CK: T1078.004, T1550.001
+// Tuning: Known multi-region service principals should be excluded by ServicePrincipalId.
+// ----------------------------------------------------------------------------
+AADSpnSignInEventsBeta
+| where Timestamp >= ago(7d)
+| summarize Attempts = count(), Successes = countif(ErrorCode == 0), Failures = countif(ErrorCode != 0), Countries = dcount(Country), IPs = dcount(IPAddress), Apps = make_set(Application, 5), FirstSeen = min(Timestamp), LastSeen = max(Timestamp), Timestamp = max(Timestamp) by ServicePrincipalName, ServicePrincipalId, ResourceDisplayName
+| where Failures > 0 or Countries >= 2
+| order by Failures desc, Attempts desc
+
+
+// Query 1.13 [Tier 2]: Suspicious OAuth consent grants or app registrations
+// Classification: Hunting-Only
+// What it catches: Cloud app events that add applications, register apps, or grant OAuth consent.
+// MITRE ATT&CK: T1550.001, T1098
+// Tuning: Kept Hunting-Only until a 30-day tenant ActionType probe verifies exact CloudAppEvents action names; replace contains with pinned in~ values and exclude approved app onboarding.
+// ----------------------------------------------------------------------------
+CloudAppEvents
+| where Timestamp >= ago(30d)
+| where ActionType contains "consent" or ActivityType contains "consent" or ActionType contains "application" or ActionType contains "app registration" or ObjectType =~ "Application"
+| summarize Events = count(), Actors = dcount(AccountObjectId), Targets = dcount(ObjectName), FirstSeen = min(Timestamp), LastSeen = max(Timestamp), Timestamp = max(Timestamp) by ActionType, ActivityType, AccountObjectId, AccountDisplayName, IPAddress, CountryCode
+| order by LastSeen desc
+
+
+// Query 1.14 [Tier 3]: Identity logon failures and protocol summary
+// Classification: CustomDetection-Ready
+// What it catches: Domain logon failures grouped by action, protocol, and failure reason.
+// MITRE ATT&CK: T1110, T1556
+// Tuning: Confirm IdentityLogonEvents ActionType LogonFailed and FailureReason coverage in the portal schema; add service accounts with known protocol-specific failures to a baseline exclusion.
+// ----------------------------------------------------------------------------
+IdentityLogonEvents
+| where Timestamp >= ago(7d)
+| where ActionType in~ ("LogonFailed") or isnotempty(FailureReason)
+| summarize Attempts = count(), Accounts = dcount(AccountName), IPs = dcount(IPAddress), Reasons = make_set(FailureReason, 5), Timestamp = max(Timestamp) by ActionType, Protocol, Application
+| order by Attempts desc
+
+
+// Query 1.15 [Tier 2]: Account using multiple logon protocols in one hour
+// Classification: CustomDetection-Ready
+// What it catches: Accounts that authenticate with more than one protocol within the same hour.
+// MITRE ATT&CK: T1556, T1078
+// Tuning: Servers and jump hosts may legitimately use multiple protocols; review by account type.
+// ----------------------------------------------------------------------------
+IdentityLogonEvents
+| where Timestamp >= ago(7d)
+| summarize Logons = count(), Protocols = dcount(Protocol), ProtocolList = make_set(Protocol, 10), IPs = dcount(IPAddress), SourceIPs = make_set(IPAddress, 10) by AccountName, AccountDomain, bin(Timestamp, 1h)
+| where Protocols >= 2
+| order by Protocols desc
+
+
+// Query 1.16 [Tier 2]: Directory group, role, and user changes
+// Classification: Hunting-Only
+// What it catches: Directory service events that change groups, roles, users, passwords, or accounts.
+// MITRE ATT&CK: T1098, T1087.002
+// Tuning: Kept Hunting-Only until a 30-day tenant ActionType probe verifies IdentityDirectoryEvents action names; replace contains with pinned in~ values and baseline approved admin workflows.
+// ----------------------------------------------------------------------------
+IdentityDirectoryEvents
+| where Timestamp >= ago(7d)
+| where ActionType contains "group" or ActionType contains "role" or ActionType contains "user" or ActionType contains "password" or ActionType contains "account"
+| summarize Changes = count(), Targets = dcount(TargetAccountUpn), Actors = dcount(AccountName), FirstSeen = min(Timestamp), LastSeen = max(Timestamp), Timestamp = max(Timestamp) by ActionType, AccountName, IPAddress, DestinationDeviceName
+| order by Changes desc
+
+
+// Query 1.17 [Tier 2]: LDAP, SAMR, or AD reconnaissance queries
+// Classification: CustomDetection-Ready
+// What it catches: High-volume directory queries or queries for administrative and schema objects.
+// MITRE ATT&CK: T1087.002, T1069.002
+// Tuning: Exclude vulnerability scanners and approved directory audit tools.
+// ----------------------------------------------------------------------------
+IdentityQueryEvents
+| where Timestamp >= ago(7d)
+| where QueryType has_any ("LDAP", "SAMR", "DNS") or Query contains "admin" or Query contains "objectClass"
+| summarize Queries = count(), Targets = dcount(QueryTarget), SourceIPs = dcount(IPAddress), SampleQueries = make_set(Query, 10), FirstSeen = min(Timestamp), LastSeen = max(Timestamp), Timestamp = max(Timestamp) by AccountName, QueryType, Protocol, DeviceName
+| order by Queries desc
+
+
+// Query 1.18 [Tier 4]: Identity posture and risk summary with recent sign-in behavior
+// Classification: Hunting-Only
+// What it catches: Directory risk posture grouped by criticality and department with recent failed or risky sign-ins.
+// MITRE ATT&CK: T1078, T1098
+// Tuning: Treat as an inventory and prioritization report, not a per-event detection.
+// ----------------------------------------------------------------------------
+let StartTime = ago(7d);
+let recentRisk = AADSignInEventsBeta
+    | where Timestamp >= StartTime
+    | where RiskLevelAggregated in (50, 100) or ErrorCode != 0
+    | summarize FailedSignIns = count(), RiskySignIns = countif(RiskLevelAggregated in (50, 100)), LastSeen = max(Timestamp), SourceIPs = make_set(IPAddress, 5) by AccountUpn;
+IdentityInfo
+| join kind=leftouter recentRisk on AccountUpn
+| project AccountUpn = $left.AccountUpn, IsAccountEnabled = $left.IsAccountEnabled, RiskLevel = $left.RiskLevel, CriticalityLevel = $left.CriticalityLevel, Department = $left.Department, FailedSignIns, RiskySignIns
+| summarize Accounts = dcount(AccountUpn), DisabledAccounts = countif(IsAccountEnabled == false), HighRiskAccounts = countif(RiskLevel =~ "high"), EnabledHighRisk = countif(IsAccountEnabled == true and RiskLevel =~ "high"), RiskySignInAccounts = countif(RiskySignIns > 0), FailedSignInAccounts = countif(FailedSignIns > 0) by CriticalityLevel, Department
+| order by HighRiskAccounts desc, Accounts desc

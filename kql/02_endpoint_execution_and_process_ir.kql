@@ -1,0 +1,439 @@
+// ============================================================================
+// File: 02_endpoint_execution_and_process_ir.kql
+// Domain: Endpoint execution and process incident response
+// Purpose: Hunt process creation, LOLBin abuse, script execution, and lineage.
+// Design rules:
+//   - Microsoft Defender XDR Advanced Hunting schema only (schema/xdr_tables.json).
+//   - Every query filters Timestamp first; default window is ago(7d).
+//   - CustomDetection-Ready queries use one table and no join, union, or evaluate.
+//   - Hunting-Only queries use joins, unions, or prevalence summaries.
+// Classification summary: 20 CustomDetection-Ready, 6 Hunting-Only.
+// Tier summary: 26 queries across Tiers 1 to 4.
+// Telemetry note: DeviceProcessEvents does not expose signature status for the
+//   newly created process. Unsigned execution hunts use version metadata plus
+//   the initiating process signature columns. Child image signature is available
+//   by joining DeviceFileEvents hash data or file reputation.
+// ============================================================================
+
+
+// ----------------------------------------------------------------------------
+// Query 2.1 [Tier 1]: Office applications spawning shell or script interpreters
+// Classification: CustomDetection-Ready
+// What it catches: Office documents and mail clients that launch cmd, PowerShell, or script hosts.
+// MITRE ATT&CK: T1204.002, T1059, T1218
+// ----------------------------------------------------------------------------
+DeviceProcessEvents
+| where Timestamp >= ago(7d)
+| where InitiatingProcessFileName in~ ("winword.exe", "excel.exe", "powerpnt.exe", "outlook.exe", "mspub.exe", "visio.exe", "onenote.exe", "wordpad.exe")
+| where FileName in~ ("cmd.exe", "powershell.exe", "pwsh.exe", "wscript.exe", "cscript.exe", "mshta.exe", "rundll32.exe", "regsvr32.exe", "certutil.exe", "bitsadmin.exe", "curl.exe", "tar.exe", "bash.exe", "sh.exe", "python.exe", "pythonw.exe", "node.exe")
+| project Timestamp, DeviceId, DeviceName, AccountName, InitiatingProcessFileName, InitiatingProcessCommandLine, FileName, FolderPath, ProcessCommandLine, ProcessUniqueId, InitiatingProcessUniqueId, ReportId
+| order by Timestamp desc
+
+
+// ----------------------------------------------------------------------------
+// Query 2.2 [Tier 1]: Browsers spawning shell or script interpreters
+// Classification: CustomDetection-Ready
+// What it catches: Browser processes that launch command shells or script interpreters.
+// MITRE ATT&CK: T1059, T1204.001
+// ----------------------------------------------------------------------------
+DeviceProcessEvents
+| where Timestamp >= ago(7d)
+| where InitiatingProcessFileName in~ ("chrome.exe", "msedge.exe", "firefox.exe", "brave.exe", "iexplore.exe", "opera.exe", "vivaldi.exe")
+| where FileName in~ ("cmd.exe", "powershell.exe", "pwsh.exe", "wscript.exe", "cscript.exe", "mshta.exe", "rundll32.exe", "regsvr32.exe", "certutil.exe", "bitsadmin.exe", "curl.exe", "tar.exe", "bash.exe", "sh.exe", "python.exe", "pythonw.exe", "node.exe")
+| project Timestamp, DeviceId, DeviceName, AccountName, InitiatingProcessFileName, InitiatingProcessCommandLine, FileName, FolderPath, ProcessCommandLine, ProcessUniqueId, InitiatingProcessUniqueId, ReportId
+| order by Timestamp desc
+
+
+// ----------------------------------------------------------------------------
+// Query 2.3 [Tier 1]: Email clients spawning shell or script interpreters
+// Classification: CustomDetection-Ready
+// What it catches: Mail clients that launch command shells or script interpreters.
+// MITRE ATT&CK: T1566, T1204.002, T1059
+// ----------------------------------------------------------------------------
+DeviceProcessEvents
+| where Timestamp >= ago(7d)
+| where InitiatingProcessFileName in~ ("outlook.exe", "thunderbird.exe", "HxOutlook.exe", "olk.exe")
+| where FileName in~ ("cmd.exe", "powershell.exe", "pwsh.exe", "wscript.exe", "cscript.exe", "mshta.exe", "rundll32.exe", "regsvr32.exe", "certutil.exe", "bitsadmin.exe", "curl.exe", "tar.exe", "bash.exe", "sh.exe", "python.exe", "pythonw.exe", "node.exe")
+| project Timestamp, DeviceId, DeviceName, AccountName, InitiatingProcessFileName, InitiatingProcessCommandLine, FileName, FolderPath, ProcessCommandLine, ProcessUniqueId, InitiatingProcessUniqueId, ReportId
+| order by Timestamp desc
+
+
+// ----------------------------------------------------------------------------
+// Query 2.4 [Tier 2]: PowerShell download cradle command lines
+// Classification: CustomDetection-Ready
+// What it catches: PowerShell processes using web download, HTTP client, or transfer cmdlets.
+// MITRE ATT&CK: T1105, T1059.001, T1027
+// ----------------------------------------------------------------------------
+let StartTime = ago(7d);
+DeviceProcessEvents
+| where Timestamp >= StartTime
+| where FileName in~ ("powershell.exe", "pwsh.exe")
+| where ProcessCommandLine matches regex @"(?i)(downloadstring|downloadfile|invoke-webrequest|invoke-restmethod|net\.webclient|system\.net\.http|start-bitstransfer|\b(iwr|irm|wget)\b)"
+| project Timestamp, DeviceId, DeviceName, AccountName, FileName, ProcessCommandLine, InitiatingProcessFileName, InitiatingProcessCommandLine, SHA256, ProcessUniqueId, ReportId
+| order by Timestamp desc
+
+
+// ----------------------------------------------------------------------------
+// Query 2.5 [Tier 2]: PowerShell encoded or hidden execution flags
+// Classification: CustomDetection-Ready
+// What it catches: PowerShell processes with encoded commands, hidden windows, or bypass flags.
+// MITRE ATT&CK: T1059.001, T1027, T1564.003
+// ----------------------------------------------------------------------------
+let StartTime = ago(7d);
+DeviceProcessEvents
+| where Timestamp >= StartTime
+| where FileName in~ ("powershell.exe", "pwsh.exe")
+| where ProcessCommandLine matches regex @"(?i)(-enc(odedcommand)?\s+\S+|-ec\s+\S+|-frombase64string)" or ProcessCommandLine contains "FromBase64String" or ProcessCommandLine matches regex @"(?i)(-w(indowstyle)?\s+hidden|-nop|-noprofile|-executionpolicy\s+bypass|-ep\s+bypass)"
+| project Timestamp, DeviceId, DeviceName, AccountName, FileName, ProcessCommandLine, InitiatingProcessFileName, ProcessUniqueId, ReportId
+| order by Timestamp desc
+
+
+// ----------------------------------------------------------------------------
+// Query 2.6 [Tier 2]: Certutil and bitsadmin download or decode abuse
+// Classification: CustomDetection-Ready
+// What it catches: certutil or bitsadmin commands that fetch, transfer, or decode content.
+// MITRE ATT&CK: T1105, T1140
+// ----------------------------------------------------------------------------
+let StartTime = ago(7d);
+DeviceProcessEvents
+| where Timestamp >= StartTime
+| where FileName in~ ("certutil.exe", "bitsadmin.exe")
+| where ProcessCommandLine contains "urlcache" or ProcessCommandLine contains "-decode" or ProcessCommandLine contains "/decode" or ProcessCommandLine contains "-decodehex" or ProcessCommandLine contains "/transfer" or ProcessCommandLine contains "/addfile" or ProcessCommandLine contains "http://" or ProcessCommandLine contains "https://"
+| project Timestamp, DeviceId, DeviceName, AccountName, FileName, ProcessCommandLine, InitiatingProcessFileName, InitiatingProcessCommandLine, SHA256, ProcessUniqueId, ReportId
+| order by Timestamp desc
+
+
+// ----------------------------------------------------------------------------
+// Query 2.7 [Tier 2]: mshta, rundll32, regsvr32, installutil, msbuild proxy execution
+// Classification: CustomDetection-Ready
+// What it catches: Trusted Windows utilities running remote, scriptlet, or user-path payloads.
+// MITRE ATT&CK: T1218.005, T1218.011, T1218.010, T1218.004, T1127.001
+// ----------------------------------------------------------------------------
+let StartTime = ago(7d);
+DeviceProcessEvents
+| where Timestamp >= StartTime
+| where FileName in~ ("mshta.exe", "rundll32.exe", "regsvr32.exe", "installutil.exe", "msbuild.exe")
+| where ProcessCommandLine contains "http://" or ProcessCommandLine contains "https://" or ProcessCommandLine contains "javascript:" or ProcessCommandLine contains "vbscript:" or ProcessCommandLine contains "scrobj.dll" or ProcessCommandLine contains ".hta" or ProcessCommandLine contains @"\AppData\" or ProcessCommandLine contains @"\Temp\" or ProcessCommandLine contains @"\Users\Public\" or ProcessCommandLine contains @"\ProgramData\"
+| project Timestamp, DeviceId, DeviceName, AccountName, FileName, ProcessCommandLine, InitiatingProcessFileName, InitiatingProcessCommandLine, SHA256, ProcessUniqueId, ReportId
+| order by Timestamp desc
+
+
+// ----------------------------------------------------------------------------
+// Query 2.8 [Tier 2]: WMI command-line process creation
+// Classification: CustomDetection-Ready
+// What it catches: wmic commands that create processes, target remote nodes, or delete objects.
+// MITRE ATT&CK: T1047
+// Tuning: Confirm the wmic binary is present in the estate before alerting.
+// ----------------------------------------------------------------------------
+let StartTime = ago(7d);
+DeviceProcessEvents
+| where Timestamp >= StartTime
+| where FileName =~ "wmic.exe"
+| where ProcessCommandLine contains "process call create" or ProcessCommandLine contains "call create" or ProcessCommandLine contains "/node:" or ProcessCommandLine contains "call terminate" or ProcessCommandLine contains "shadowcopy call create"
+| project Timestamp, DeviceId, DeviceName, AccountName, FileName, ProcessCommandLine, InitiatingProcessFileName, InitiatingProcessCommandLine, ProcessUniqueId, ReportId
+| order by Timestamp desc
+
+
+// ----------------------------------------------------------------------------
+// Query 2.9 [Tier 2]: curl and tar abuse for transfer or staging
+// Classification: CustomDetection-Ready
+// What it catches: curl or tar commands that fetch remote content or operate in user-writable paths.
+// MITRE ATT&CK: T1105, T1560
+// ----------------------------------------------------------------------------
+let StartTime = ago(7d);
+DeviceProcessEvents
+| where Timestamp >= StartTime
+| where FileName in~ ("curl.exe", "tar.exe")
+| where ProcessCommandLine contains "http" or ProcessCommandLine contains " -o " or ProcessCommandLine contains " -O " or ProcessCommandLine contains "--data" or ProcessCommandLine contains "--upload-file" or ProcessCommandLine contains " -d @" or ProcessCommandLine contains ".tar" or ProcessCommandLine contains ".zip" or ProcessCommandLine contains @"\AppData\" or ProcessCommandLine contains @"\Temp\" or ProcessCommandLine contains @"\Users\Public\"
+| project Timestamp, DeviceId, DeviceName, AccountName, FileName, ProcessCommandLine, InitiatingProcessFileName, InitiatingProcessCommandLine, SHA256, ProcessUniqueId, ReportId
+| order by Timestamp desc
+
+
+// ----------------------------------------------------------------------------
+// Query 2.10 [Tier 2]: cmd.exe living-off-the-land command orchestration
+// Classification: CustomDetection-Ready
+// What it catches: cmd.exe commands that chain download, proxy execution, or destructive tools.
+// MITRE ATT&CK: T1059.003, T1218, T1105
+// ----------------------------------------------------------------------------
+let StartTime = ago(7d);
+DeviceProcessEvents
+| where Timestamp >= StartTime
+| where FileName =~ "cmd.exe"
+| where ProcessCommandLine matches regex @"(?i)(certutil(\.exe)?\s+-urlcache|bitsadmin(\.exe)?\s+/transfer|powershell(\.exe)?\s+-|mshta(\.exe)?\s+http|wmic(\.exe)?\s+process\s+call\s+create|schtasks(\.exe)?\s+/create|reg(\.exe)?\s+add|sc(\.exe)?\s+create|wevtutil(\.exe)?\s+cl|vssadmin(\.exe)?\s+delete|curl(\.exe)?\s+-|tar(\.exe)?\s+-|rundll32(\.exe)?\s+|regsvr32(\.exe)?\s+/s\s+/n\s+/i)"
+| project Timestamp, DeviceId, DeviceName, AccountName, FileName, ProcessCommandLine, InitiatingProcessFileName, InitiatingProcessCommandLine, ProcessUniqueId, ReportId
+| order by Timestamp desc
+
+
+// ----------------------------------------------------------------------------
+// Query 2.11 [Tier 2]: Script hosts and scripting runtimes in suspicious context
+// Classification: CustomDetection-Ready
+// What it catches: Script interpreters running remote content, encoded flags, or user-writable paths.
+// MITRE ATT&CK: T1059.005, T1059.007, T1059.006
+// ----------------------------------------------------------------------------
+let StartTime = ago(7d);
+DeviceProcessEvents
+| where Timestamp >= StartTime
+| where FileName in~ ("wscript.exe", "cscript.exe", "python.exe", "pythonw.exe", "node.exe", "nodejs.exe", "deno.exe", "bun.exe", "php.exe", "perl.exe", "ruby.exe")
+| where ProcessCommandLine contains "http" or ProcessCommandLine contains @"\AppData\" or ProcessCommandLine contains @"\Temp\" or ProcessCommandLine contains @"\Users\Public\" or ProcessCommandLine contains @"\ProgramData\" or ProcessCommandLine contains "FromBase64String" or ProcessCommandLine matches regex @"(?i)\s-(e|enc|encodedcommand)\s"
+| project Timestamp, DeviceId, DeviceName, AccountName, FileName, ProcessCommandLine, InitiatingProcessFileName, InitiatingProcessCommandLine, SHA256, ProcessUniqueId, ReportId
+| order by Timestamp desc
+
+
+// ----------------------------------------------------------------------------
+// Query 2.12 [Tier 2]: WMI provider spawning shells or recon tools
+// Classification: CustomDetection-Ready
+// What it catches: Child processes created by WmiPrvSE.exe that launch shells, script hosts, or recon utilities.
+// MITRE ATT&CK: T1047, T1059
+// ----------------------------------------------------------------------------
+let StartTime = ago(7d);
+DeviceProcessEvents
+| where Timestamp >= StartTime
+| where InitiatingProcessFileName =~ "WmiPrvSE.exe"
+| where FileName in~ ("cmd.exe", "powershell.exe", "pwsh.exe", "wscript.exe", "cscript.exe", "mshta.exe", "rundll32.exe", "regsvr32.exe", "certutil.exe", "bitsadmin.exe", "curl.exe", "whoami.exe", "net.exe", "nltest.exe", "ipconfig.exe", "systeminfo.exe")
+| project Timestamp, DeviceId, DeviceName, AccountName, InitiatingProcessFileName, InitiatingProcessCommandLine, FileName, FolderPath, ProcessCommandLine, ProcessUniqueId, InitiatingProcessUniqueId, ReportId
+| order by Timestamp desc
+
+
+// ----------------------------------------------------------------------------
+// Query 2.13 [Tier 2]: COM execution indicators in process command lines
+// Classification: CustomDetection-Ready
+// What it catches: DLL host, rundll32, mshta, and regsvr32 launches using CLSIDs or scriptlet URLs.
+// MITRE ATT&CK: T1218.011, T1218.005, T1559
+// ----------------------------------------------------------------------------
+let StartTime = ago(7d);
+DeviceProcessEvents
+| where Timestamp >= StartTime
+| where FileName in~ ("dllhost.exe", "rundll32.exe", "mshta.exe", "regsvr32.exe")
+| where ProcessCommandLine contains "{" or ProcessCommandLine contains "clsid" or ProcessCommandLine contains "javascript:" or ProcessCommandLine contains "vbscript:" or ProcessCommandLine contains "scrobj.dll" or ProcessCommandLine contains "processid:"
+| project Timestamp, DeviceId, DeviceName, AccountName, FileName, ProcessCommandLine, InitiatingProcessFileName, InitiatingProcessCommandLine, ProcessUniqueId, ReportId
+| order by Timestamp desc
+
+
+// ----------------------------------------------------------------------------
+// Query 2.14 [Tier 2]: Process execution from user-writable or temp paths
+// Classification: CustomDetection-Ready
+// What it catches: Non-Microsoft-versioned binaries running from temp, public, download, or profile paths.
+// MITRE ATT&CK: T1204.002, T1059
+// Tuning: Exclude approved updater directories after a 7-day baseline.
+// ----------------------------------------------------------------------------
+let StartTime = ago(7d);
+DeviceProcessEvents
+| where Timestamp >= StartTime
+| where FolderPath contains @"\AppData\Local\Temp\" or FolderPath contains @"\Windows\Temp\" or FolderPath contains @"\Users\Public\" or FolderPath contains @"\ProgramData\" or FolderPath contains @"\$Recycle.Bin\" or FolderPath contains @"\Downloads\"
+| where ProcessVersionInfoCompanyName !~ "Microsoft Corporation"
+| project Timestamp, DeviceId, DeviceName, AccountName, FileName, FolderPath, ProcessCommandLine, ProcessVersionInfoCompanyName, ProcessVersionInfoProductName, SHA1, SHA256, InitiatingProcessFileName, InitiatingProcessCommandLine, ProcessUniqueId, ReportId
+| order by Timestamp desc
+
+
+// ----------------------------------------------------------------------------
+// Query 2.15 [Tier 2]: Shell or network tool launched by an unsigned parent
+// Classification: CustomDetection-Ready
+// What it catches: Script hosts and network utilities whose initiating process signature is not valid.
+// MITRE ATT&CK: T1059, T1553
+// Tuning: Empty signature status values are excluded; confirm populated status values in the tenant.
+// ----------------------------------------------------------------------------
+let StartTime = ago(7d);
+DeviceProcessEvents
+| where Timestamp >= StartTime
+| where isnotempty(InitiatingProcessSignatureStatus) and InitiatingProcessSignatureStatus !~ "Valid"
+| where FileName in~ ("cmd.exe", "powershell.exe", "pwsh.exe", "wscript.exe", "cscript.exe", "mshta.exe", "rundll32.exe", "regsvr32.exe", "certutil.exe", "bitsadmin.exe", "curl.exe", "wmic.exe")
+| project Timestamp, DeviceId, DeviceName, AccountName, InitiatingProcessFileName, InitiatingProcessFolderPath, InitiatingProcessSignatureStatus, InitiatingProcessSignerType, InitiatingProcessCommandLine, FileName, FolderPath, ProcessCommandLine, ProcessUniqueId, ReportId
+| order by Timestamp desc
+
+
+// ----------------------------------------------------------------------------
+// Query 2.16 [Tier 2]: .NET compiler and build tool execution
+// Classification: CustomDetection-Ready
+// What it catches: C# and Visual Basic compiler, build, and assembly registration processes.
+// MITRE ATT&CK: T1027.004, T1127.001
+// Tuning: Baseline developer hosts and build agents before enabling a detection.
+// ----------------------------------------------------------------------------
+let StartTime = ago(7d);
+DeviceProcessEvents
+| where Timestamp >= StartTime
+| where FileName in~ ("csc.exe", "vbc.exe", "jsc.exe", "ilasm.exe", "cvtres.exe", "msbuild.exe", "cl.exe", "dotnet.exe", "regasm.exe", "regsvcs.exe")
+| project Timestamp, DeviceId, DeviceName, AccountName, FileName, FolderPath, ProcessCommandLine, InitiatingProcessFileName, InitiatingProcessCommandLine, SHA256, ProcessUniqueId, ReportId
+| order by Timestamp desc
+
+
+// ----------------------------------------------------------------------------
+// Query 2.17 [Tier 2]: Suspicious parent-child shell chains
+// Classification: CustomDetection-Ready
+// What it catches: Shell, script host, and document reader pairs that commonly appear in execution chains.
+// MITRE ATT&CK: T1059, T1218, T1059.003
+// ----------------------------------------------------------------------------
+let StartTime = ago(7d);
+DeviceProcessEvents
+| where Timestamp >= StartTime
+| where (InitiatingProcessFileName =~ "cmd.exe" and FileName in~ ("powershell.exe", "pwsh.exe", "wscript.exe", "cscript.exe", "mshta.exe", "rundll32.exe", "regsvr32.exe", "certutil.exe", "bitsadmin.exe")) or (InitiatingProcessFileName =~ "powershell.exe" and FileName in~ ("cmd.exe", "wscript.exe", "cscript.exe", "mshta.exe", "rundll32.exe", "regsvr32.exe", "certutil.exe", "bitsadmin.exe")) or (InitiatingProcessFileName in~ ("wscript.exe", "cscript.exe") and FileName in~ ("powershell.exe", "pwsh.exe", "cmd.exe", "mshta.exe", "rundll32.exe")) or (InitiatingProcessFileName in~ ("winword.exe", "excel.exe", "outlook.exe") and FileName in~ ("mshta.exe", "rundll32.exe", "regsvr32.exe"))
+| project Timestamp, DeviceId, DeviceName, AccountName, InitiatingProcessFileName, InitiatingProcessCommandLine, FileName, ProcessCommandLine, ProcessUniqueId, InitiatingProcessUniqueId, ReportId
+| order by Timestamp desc
+
+
+// ----------------------------------------------------------------------------
+// Query 2.18 [Tier 1]: Child processes spawned by service accounts
+// Classification: CustomDetection-Ready
+// What it catches: Shells, script hosts, and recon tools launched under SYSTEM or machine accounts.
+// MITRE ATT&CK: T1059, T1047
+// Tuning: Review machine account activity against expected service and patch behavior.
+// ----------------------------------------------------------------------------
+DeviceProcessEvents
+| where Timestamp >= ago(7d)
+| where AccountName in~ ("system", "local service", "network service") or AccountName endswith "$"
+| where FileName in~ ("cmd.exe", "powershell.exe", "pwsh.exe", "wscript.exe", "cscript.exe", "mshta.exe", "rundll32.exe", "regsvr32.exe", "certutil.exe", "bitsadmin.exe", "curl.exe", "wmic.exe", "whoami.exe", "net.exe", "net1.exe", "nltest.exe", "sc.exe")
+| project Timestamp, DeviceId, DeviceName, AccountName, FileName, FolderPath, ProcessCommandLine, InitiatingProcessFileName, InitiatingProcessCommandLine, ProcessUniqueId, ReportId
+| order by Timestamp desc
+
+
+// ----------------------------------------------------------------------------
+// Query 2.19 [Tier 1]: Shell or script execution from document readers
+// Classification: CustomDetection-Ready
+// What it catches: PDF and document readers that launch shells, script hosts, or network tools.
+// MITRE ATT&CK: T1204.002, T1059, T1218
+// ----------------------------------------------------------------------------
+DeviceProcessEvents
+| where Timestamp >= ago(7d)
+| where InitiatingProcessFileName in~ ("AcroRd32.exe", "Acrobat.exe", "FoxitReader.exe", "FoxitPDFReader.exe", "SumatraPDF.exe", "NitroPDF.exe", "nitropro.exe", "PDFXEdit.exe")
+| where FileName in~ ("cmd.exe", "powershell.exe", "pwsh.exe", "wscript.exe", "cscript.exe", "mshta.exe", "rundll32.exe", "regsvr32.exe", "certutil.exe", "bitsadmin.exe", "curl.exe", "tar.exe", "bash.exe", "sh.exe", "python.exe", "node.exe")
+| project Timestamp, DeviceId, DeviceName, AccountName, InitiatingProcessFileName, InitiatingProcessCommandLine, FileName, FolderPath, ProcessCommandLine, ProcessUniqueId, InitiatingProcessUniqueId, ReportId
+| order by Timestamp desc
+
+
+// ----------------------------------------------------------------------------
+// Query 2.20 [Tier 1]: Reconnaissance command execution
+// Classification: CustomDetection-Ready
+// What it catches: Host, account, network, and domain reconnaissance utilities executed on endpoints.
+// MITRE ATT&CK: T1033, T1087, T1016, T1018, T1049, T1082, T1057, T1069
+// Tuning: Restrict to non-admin interactive sessions or known assessment windows.
+// ----------------------------------------------------------------------------
+DeviceProcessEvents
+| where Timestamp >= ago(7d)
+| where FileName in~ ("whoami.exe", "net.exe", "net1.exe", "nltest.exe", "ipconfig.exe", "systeminfo.exe", "quser.exe", "query.exe", "nslookup.exe", "arp.exe", "route.exe", "tasklist.exe", "dsquery.exe", "gpresult.exe", "hostname.exe", "wmic.exe", "cmdkey.exe")
+| project Timestamp, DeviceId, DeviceName, AccountName, FileName, ProcessCommandLine, InitiatingProcessFileName, InitiatingProcessCommandLine, ProcessUniqueId, ReportId
+| order by Timestamp desc
+
+
+// ----------------------------------------------------------------------------
+// Query 2.21 [Tier 2]: AMSI PowerShell command events with suspicious content
+// Classification: Hunting-Only
+// What it catches: DeviceEvents PowerShellCommand records containing download, obfuscation, or credential terms.
+// MITRE ATT&CK: T1059.001, T1027, T1105
+// Tuning: DeviceEvents ActionType values vary by tenant and license; run the 30-day DeviceEvents ActionType probe and confirm PowerShellCommand is populated before promoting.
+// ----------------------------------------------------------------------------
+let StartTime = ago(7d);
+DeviceEvents
+| where Timestamp >= StartTime
+| where ActionType == "PowerShellCommand"
+| where AdditionalFields contains "DownloadString" or AdditionalFields contains "DownloadFile" or AdditionalFields contains "Invoke-WebRequest" or AdditionalFields contains "FromBase64String" or AdditionalFields contains "Net.WebClient" or AdditionalFields contains "lsass" or AdditionalFields contains "mimikatz" or AdditionalFields contains "amsi"
+| project Timestamp, DeviceId, DeviceName, AccountName, ActionType, FileName, FolderPath, AdditionalFields, ReportId
+| order by Timestamp desc
+
+
+// ----------------------------------------------------------------------------
+// Query 2.22 [Tier 3]: Process lineage using ProcessUniqueId and InitiatingProcessUniqueId
+// Classification: Hunting-Only
+// What it catches: Suspicious script or LOLBin starts joined to their parent and grandparent process.
+// MITRE ATT&CK: T1059, T1218
+// ----------------------------------------------------------------------------
+let StartTime = ago(7d);
+let suspicious = DeviceProcessEvents
+    | where Timestamp >= StartTime
+    | where FileName in~ ("powershell.exe", "pwsh.exe", "wscript.exe", "cscript.exe", "mshta.exe", "rundll32.exe", "regsvr32.exe", "certutil.exe", "bitsadmin.exe")
+    | where ProcessCommandLine contains "http" or ProcessCommandLine contains "FromBase64String" or ProcessCommandLine contains @"\Temp\" or ProcessCommandLine contains @"\AppData\" or ProcessCommandLine matches regex @"(?i)-enc(odedcommand)?\b";
+let processes = DeviceProcessEvents
+    | where Timestamp >= StartTime
+    | project ParentDeviceId = DeviceId, ParentProcessUniqueId = ProcessUniqueId, ParentFileName = FileName, ParentFolderPath = FolderPath, ParentCommandLine = ProcessCommandLine, GrandParentFileName = InitiatingProcessFileName, GrandParentCommandLine = InitiatingProcessCommandLine, ParentAccount = AccountName;
+suspicious
+| join kind=leftouter processes on $left.DeviceId == $right.ParentDeviceId and $left.InitiatingProcessUniqueId == $right.ParentProcessUniqueId
+| project Timestamp, DeviceId, DeviceName, AccountName, FileName, FolderPath, ProcessCommandLine, InitiatingProcessFileName, InitiatingProcessCommandLine, ParentFileName, ParentCommandLine, GrandParentFileName, GrandParentCommandLine, ProcessUniqueId, InitiatingProcessUniqueId
+| order by Timestamp desc
+
+
+// ----------------------------------------------------------------------------
+// Query 2.23 [Tier 3]: Process names observed on two or fewer hosts
+// Classification: Hunting-Only
+// What it catches: Low-prevalence process names and paths across the fleet in the window.
+// MITRE ATT&CK: T1059, T1204
+// Tuning: Raise or lower HostCount to match fleet size.
+// ----------------------------------------------------------------------------
+let StartTime = ago(7d);
+let rare = DeviceProcessEvents
+| where Timestamp >= StartTime
+| summarize HostCount = dcount(DeviceName), Runs = count(), FirstSeen = min(Timestamp), LastSeen = max(Timestamp), SampleCommandLine = any(ProcessCommandLine), SampleParent = any(InitiatingProcessFileName), SampleAccount = any(AccountName) by FileName, FolderPath
+| where HostCount <= 2;
+DeviceProcessEvents
+| where Timestamp >= StartTime
+| join kind=inner (rare | project RareFileName = FileName, RareFolderPath = FolderPath, HostCount, Runs, FirstSeen, LastSeen, SampleCommandLine, SampleParent, SampleAccount) on $left.FileName == $right.RareFileName and $left.FolderPath == $right.RareFolderPath
+| project Timestamp, DeviceId, DeviceName, AccountName, FileName, FolderPath, ProcessCommandLine, InitiatingProcessFileName, SHA1, SHA256, HostCount, Runs, FirstSeen, LastSeen, SampleCommandLine, SampleParent, SampleAccount
+| order by Timestamp desc
+
+
+// ----------------------------------------------------------------------------
+// Query 2.24 [Tier 3]: Suspicious process to network connection pivot
+// Classification: Hunting-Only
+// What it catches: Network connections initiated by shell, script, or transfer processes with suspicious arguments.
+// MITRE ATT&CK: T1071, T1059, T1105
+// ----------------------------------------------------------------------------
+let StartTime = ago(7d);
+let shells = DeviceProcessEvents
+| where Timestamp >= StartTime
+| where FileName in~ ("powershell.exe", "pwsh.exe", "wscript.exe", "cscript.exe", "mshta.exe", "rundll32.exe", "regsvr32.exe", "certutil.exe", "bitsadmin.exe", "curl.exe", "tar.exe", "wmic.exe")
+| where ProcessCommandLine contains "http" or ProcessCommandLine contains @"\Temp\" or ProcessCommandLine contains @"\AppData\" or ProcessCommandLine matches regex @"(?i)-enc(odedcommand)?\b"
+| project DeviceId, DeviceName, AccountName, FileName, ProcessCommandLine, ProcessUniqueId, ProcessTime = Timestamp;
+let net = DeviceNetworkEvents
+| where Timestamp >= StartTime
+| project NetDeviceId = DeviceId, NetProcessId = InitiatingProcessUniqueId, NetTime = Timestamp, RemoteIP, RemotePort, RemoteUrl, Protocol, NetworkAction = ActionType;
+shells
+| join kind=inner net on $left.DeviceId == $right.NetDeviceId and $left.ProcessUniqueId == $right.NetProcessId
+| project ProcessTime, NetTime, DeviceName, AccountName, FileName, ProcessCommandLine, RemoteIP, RemotePort, RemoteUrl, Protocol, NetworkAction
+| order by ProcessTime desc
+
+
+// ----------------------------------------------------------------------------
+// Query 2.25 [Tier 3]: Suspicious process to file activity pivot
+// Classification: Hunting-Only
+// What it catches: File creations, modifications, or renames performed by shell, script, or LOLBin processes.
+// MITRE ATT&CK: T1105, T1218, T1059
+// ----------------------------------------------------------------------------
+let StartTime = ago(7d);
+let shells = DeviceProcessEvents
+| where Timestamp >= StartTime
+| where FileName in~ ("powershell.exe", "pwsh.exe", "wscript.exe", "cscript.exe", "mshta.exe", "rundll32.exe", "regsvr32.exe", "certutil.exe", "bitsadmin.exe", "curl.exe", "tar.exe", "wmic.exe")
+| where ProcessCommandLine contains "http" or ProcessCommandLine contains @"\Temp\" or ProcessCommandLine contains @"\AppData\" or ProcessCommandLine matches regex @"(?i)-enc(odedcommand)?\b"
+| project DeviceId, DeviceName, AccountName, FileName, ProcessCommandLine, ProcessUniqueId, ProcessTime = Timestamp;
+let files = DeviceFileEvents
+| where Timestamp >= StartTime
+| project FileDeviceId = DeviceId, FileProcessId = InitiatingProcessUniqueId, FileTime = Timestamp, FileAction = ActionType, DroppedFileName = FileName, DroppedFolderPath = FolderPath, DroppedSHA256 = SHA256, DroppedFileSize = FileSize;
+shells
+| join kind=inner files on $left.DeviceId == $right.FileDeviceId and $left.ProcessUniqueId == $right.FileProcessId
+| project ProcessTime, FileTime, DeviceName, AccountName, FileName, ProcessCommandLine, DroppedFileName, DroppedFolderPath, FileAction, DroppedSHA256, DroppedFileSize
+| order by ProcessTime desc
+
+
+// ----------------------------------------------------------------------------
+// Query 2.26 [Tier 4]: Document or browser launch to shell to drop to egress chain
+// Classification: Hunting-Only
+// What it catches: Entry application spawning a shell that drops files and connects to a remote endpoint.
+// MITRE ATT&CK: T1204.002, T1059, T1105, T1071.001
+// ----------------------------------------------------------------------------
+let StartTime = ago(7d);
+let entryshell = DeviceProcessEvents
+| where Timestamp >= StartTime
+| where InitiatingProcessFileName in~ ("winword.exe", "excel.exe", "powerpnt.exe", "outlook.exe", "mspub.exe", "visio.exe", "onenote.exe", "acrord32.exe", "chrome.exe", "msedge.exe", "firefox.exe")
+| where FileName in~ ("cmd.exe", "powershell.exe", "pwsh.exe", "wscript.exe", "cscript.exe", "mshta.exe", "rundll32.exe", "regsvr32.exe", "certutil.exe", "bitsadmin.exe")
+| project DeviceId, DeviceName, AccountName, EntryParent = InitiatingProcessFileName, ShellProcess = FileName, ShellCommand = ProcessCommandLine, ShellTime = Timestamp, ShellId = ProcessUniqueId;
+let drops = DeviceFileEvents
+| where Timestamp >= StartTime
+| where FileName endswith ".exe" or FileName endswith ".dll" or FileName endswith ".ps1" or FileName endswith ".vbs" or FileName endswith ".js" or FileName endswith ".hta" or FileName endswith ".zip" or FileName endswith ".lnk"
+| project DropDeviceId = DeviceId, DropProcessId = InitiatingProcessUniqueId, DropTime = Timestamp, DropFileName = FileName, DropFolderPath = FolderPath, DropAction = ActionType, DropSHA256 = SHA256;
+let egress = DeviceNetworkEvents
+| where Timestamp >= StartTime
+| where isnotempty(RemoteIP) or isnotempty(RemoteUrl)
+| project EgressDeviceId = DeviceId, EgressProcessId = InitiatingProcessUniqueId, EgressTime = Timestamp, RemoteIP, RemotePort, RemoteUrl, Protocol;
+entryshell
+| join kind=leftouter drops on $left.DeviceId == $right.DropDeviceId and $left.ShellId == $right.DropProcessId
+| join kind=leftouter egress on $left.DeviceId == $right.EgressDeviceId and $left.ShellId == $right.EgressProcessId
+| where isnotempty(DropFileName) or isnotempty(RemoteIP)
+| project ShellTime, DropTime, EgressTime, DeviceName, AccountName, EntryParent, ShellProcess, ShellCommand, DropFileName, DropFolderPath, DropSHA256, RemoteIP, RemotePort, RemoteUrl, Protocol
+| order by ShellTime desc
+

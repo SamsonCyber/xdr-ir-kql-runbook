@@ -1,0 +1,6 @@
+indicator_type,indicator,confidence,first_seen,last_seen,source,description,action
+ipv4,203.0.113.10,medium,2026-01-01T00:00:00Z,2026-01-31T23:59:59Z,Example Research Feed,Documentation example only,hunt
+domain,example.invalid,high,2026-01-01T00:00:00Z,2026-01-31T23:59:59Z,Example Research Feed,Documentation example only,hunt
+url,https://example.invalid/path,medium,2026-01-01T00:00:00Z,2026-01-31T23:59:59Z,Example Research Feed,Documentation example only,hunt
+sha256,aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa,high,2026-01-01T00:00:00Z,2026-01-31T23:59:59Z,Example Research Feed,Documentation example only,hunt
+sha1,bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb,medium,2026-01-01T00:00:00Z,2026-01-31T23:59:59Z,Example Research Feed,Documentation example only,hunt

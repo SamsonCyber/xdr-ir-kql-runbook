@@ -1,0 +1,198 @@
+// ============================================================================
+// File: 12_ransomware_and_destructive_ir.kql
+// Domain: Ransomware, destructive commands, and recovery sabotage
+// Purpose: Ransomware and destructive incident response hunts for Microsoft
+//          Defender XDR Advanced Hunting.
+// Design rules:
+//   - Defender XDR Advanced Hunting tables only, per schema/xdr_tables.json.
+//   - Every query filters on Timestamp with ago() or a StartTime variable.
+//   - One query per block, two blank lines between blocks.
+//   - No containment actions, automatic response logic, or Sentinel tables.
+//   - CustomDetection-Ready queries use one table and no join or union.
+// Classification summary:
+//   CustomDetection-Ready: 10
+//   Hunting-Only: 2
+// Tier summary: T1=5, T2=5, T3=1, T4=1
+// ============================================================================
+
+
+// Query 12.1 [Tier 1]: Shadow copy deletion via vssadmin, wmic, or PowerShell
+// Classification: CustomDetection-Ready
+// What it catches: Command lines that delete volume shadow copies or shadow copy storage.
+// MITRE ATT&CK: T1490
+// Tuning: Backup software may invoke shadow copy management; verify the parent process chain.
+// ----------------------------------------------------------------------------
+DeviceProcessEvents
+| where Timestamp >= ago(7d)
+| where (ProcessCommandLine contains "shadowcopy" and ProcessCommandLine contains "delete")
+    or (ProcessCommandLine contains "Win32_ShadowCopy" and ProcessCommandLine matches regex @"(?i)(delete|remove)")
+    or ProcessCommandLine matches regex @"(?i)vssadmin(\.exe)?\s+delete\s+shadows"
+| project Timestamp, DeviceId, DeviceName, AccountName, FileName, ProcessCommandLine, InitiatingProcessFileName, InitiatingProcessCommandLine, SHA1, SHA256, ReportId
+| order by Timestamp desc
+
+
+// Query 12.2 [Tier 1]: Backup catalog deletion and recovery disable
+// Classification: CustomDetection-Ready
+// What it catches: Commands that delete backup catalogs or disable Windows recovery settings.
+// MITRE ATT&CK: T1490
+// Tuning: Change management tools may alter boot settings; confirm against approved maintenance.
+// ----------------------------------------------------------------------------
+DeviceProcessEvents
+| where Timestamp >= ago(7d)
+| where ProcessCommandLine matches regex @"(?i)(wbadmin(\.exe)?\s+delete|wbadmin(\.exe)?\s+.*catalog|bcdedit(\.exe)?\s+.*recoveryenabled\s+no|bcdedit(\.exe)?\s+.*bootstatuspolicy\s+ignoreallfailures|reagentc(\.exe)?\s+/disable|bootsect(\.exe)?\s+/nt60)"
+| project Timestamp, DeviceId, DeviceName, AccountName, FileName, ProcessCommandLine, InitiatingProcessFileName, InitiatingProcessCommandLine, SHA1, SHA256, ReportId
+| order by Timestamp desc
+
+
+// Query 12.3 [Tier 3]: Mass file rename or modification
+// Classification: Hunting-Only
+// What it catches: A device renaming or modifying many distinct files across several folders in five minutes.
+// MITRE ATT&CK: T1486
+// Tuning: File servers, backup jobs, and bulk update tools can exceed this threshold.
+// ----------------------------------------------------------------------------
+DeviceFileEvents
+| where Timestamp >= ago(7d)
+| where ActionType in~ ("FileRenamed", "FileModified")
+| summarize Files = dcount(FileName), Folders = dcount(FolderPath), Events = count(), FirstSeen = min(Timestamp), LastSeen = max(Timestamp), SampleFiles = make_set(FileName, 20), SampleProcesses = make_set(InitiatingProcessFileName, 10) by DeviceId, DeviceName, bin(Timestamp, 5m)
+| where Files >= 100 and Folders >= 3
+| order by Files desc
+
+
+// Query 12.4 [Tier 1]: Ransomware note file names and encrypted extensions
+// Classification: CustomDetection-Ready
+// What it catches: File names associated with ransom notes or encrypted file extensions.
+// MITRE ATT&CK: T1486, T1491
+// Tuning: Review false positives from legitimate recovery tools and encrypted backup products.
+// ----------------------------------------------------------------------------
+DeviceFileEvents
+| where Timestamp >= ago(7d)
+| where FileName matches regex @"(?i)(readme|decrypt|restore|recover|ransom|how[-_ ]?to|unlock|your[-_ ]?files|help[-_ ]?recover|files[-_ ]?encrypted)"
+    or FileName matches regex @"(?i)\.(locked|lockbit|encrypted|encrypt|crypt|enc|ryuk|conti|revil|djvu|bhunt|zepto|cerber|wcry)(\.|$)"
+| project Timestamp, DeviceId, DeviceName, FileName, FolderPath, FileSize, SHA1, SHA256, InitiatingProcessFileName, InitiatingProcessCommandLine, ReportId
+| order by Timestamp desc
+
+
+// Query 12.5 [Tier 2]: Encryption tool command lines
+// Classification: CustomDetection-Ready
+// What it catches: Processes using encryption utilities with encryption-related command arguments.
+// MITRE ATT&CK: T1486, T1560.001
+// Tuning: Confirm approved encryption workflows before escalating.
+// ----------------------------------------------------------------------------
+DeviceProcessEvents
+| where Timestamp >= ago(7d)
+| where FileName in~ ("openssl.exe", "gpg.exe", "gpg2.exe", "age.exe", "7z.exe", "rar.exe", "winrar.exe", "cipher.exe", "certutil.exe")
+| where ProcessCommandLine matches regex @"(?i)(-enc|--encrypt|encrypt|-pass|aes-256|pbkdf2|gpg\s+.*-c\b|7z\s+a\s+.*-p|rar\s+a\s+.*-p)"
+| project Timestamp, DeviceId, DeviceName, AccountName, FileName, ProcessCommandLine, InitiatingProcessFileName, InitiatingProcessCommandLine, SHA1, SHA256, ReportId
+| order by Timestamp desc
+
+
+// Query 12.6 [Tier 2]: Service stops for backup, AV, database, or recovery services
+// Classification: CustomDetection-Ready
+// What it catches: Service control commands that stop security, backup, database, or recovery services.
+// MITRE ATT&CK: T1489, T1562.001
+// Tuning: Patch and maintenance automation may stop services; verify change tickets.
+// ----------------------------------------------------------------------------
+DeviceProcessEvents
+| where Timestamp >= ago(7d)
+| where FileName in~ ("net.exe", "net1.exe", "sc.exe", "powershell.exe", "pwsh.exe")
+| where ProcessCommandLine matches regex @"(?i)(\bstop\b|stop-service|sc(\.exe)?\s+stop)"
+| where ProcessCommandLine matches regex @"(?i)(vss|wbengine|sql|mssql|windefend|msmpeng|sense|backup|veeam|acronis|sophos|crowdstrike|sentinelone|carbonblack|cylance|elastic|eventlog|dnscache)"
+| project Timestamp, DeviceId, DeviceName, AccountName, FileName, ProcessCommandLine, InitiatingProcessFileName, InitiatingProcessCommandLine, SHA1, SHA256, ReportId
+| order by Timestamp desc
+
+
+// Query 12.7 [Tier 1]: Event log clearing
+// Classification: CustomDetection-Ready
+// What it catches: Commands that clear Windows event logs.
+// MITRE ATT&CK: T1070.001
+// Tuning: Log management agents generally read logs and should not clear them.
+// ----------------------------------------------------------------------------
+DeviceProcessEvents
+| where Timestamp >= ago(7d)
+| where ProcessCommandLine matches regex @"(?i)(wevtutil(\.exe)?\s+(cl|clear-log)|clear-eventlog|remove-eventlog)"
+    or (FileName in~ ("wevtutil.exe", "powershell.exe", "pwsh.exe") and ProcessCommandLine contains "clear-log")
+| project Timestamp, DeviceId, DeviceName, AccountName, FileName, ProcessCommandLine, InitiatingProcessFileName, InitiatingProcessCommandLine, SHA1, SHA256, ReportId
+| order by Timestamp desc
+
+
+// Query 12.8 [Tier 1]: Disk wipe and secure deletion commands
+// Classification: CustomDetection-Ready
+// What it catches: Commands that overwrite free space, wipe disks, or securely delete files.
+// MITRE ATT&CK: T1485, T1561.002
+// Tuning: Disk imaging and decommissioning tools can match; verify the host role.
+// ----------------------------------------------------------------------------
+DeviceProcessEvents
+| where Timestamp >= ago(7d)
+| where FileName in~ ("cipher.exe", "sdelete.exe", "sdelete64.exe", "format.com", "diskpart.exe")
+    or ProcessCommandLine matches regex @"(?i)(cipher(\.exe)?\s+/w\b|sdelete(\.exe)?\b|format\s+[a-z]:|format-volume|clear-disk|diskpart)"
+| project Timestamp, DeviceId, DeviceName, AccountName, FileName, ProcessCommandLine, InitiatingProcessFileName, InitiatingProcessCommandLine, SHA1, SHA256, ReportId
+| order by Timestamp desc
+
+
+// Query 12.9 [Tier 2]: Destructive identity or directory changes
+// Classification: CustomDetection-Ready
+// What it catches: Directory operations that delete, disable, remove, revoke, or reset accounts.
+// MITRE ATT&CK: T1531, T1098
+// Tuning: Validate ActionType values in the tenant and exclude approved bulk lifecycle jobs.
+// ----------------------------------------------------------------------------
+IdentityDirectoryEvents
+| where Timestamp >= ago(7d)
+| where ActionType matches regex @"(?i)(delete|disable|remove|revoke|reset)"
+| project Timestamp, ActionType, Application, TargetAccountUpn, TargetAccountDisplayName, AccountUpn, AccountObjectId, DeviceName, IPAddress, DestinationDeviceName, ReportId
+| order by Timestamp desc
+
+
+// Query 12.10 [Tier 2]: Registry security and recovery tampering
+// Classification: CustomDetection-Ready
+// What it catches: Registry writes to recovery, shadow copy, backup, or system policy security values.
+// MITRE ATT&CK: T1562.001, T1490
+// Tuning: Group policy processing and endpoint management tools may write these keys.
+// ----------------------------------------------------------------------------
+DeviceRegistryEvents
+| where Timestamp >= ago(7d)
+| where RegistryKey contains "Windows Defender" or RegistryKey contains @"\Policies\System" or RegistryKey contains "ShadowCopy" or RegistryKey contains "Backup" or RegistryKey contains "Recovery"
+| where RegistryValueName matches regex @"(?i)(disable|enablelua|consentprompt|notification|recovery|shadow|backup|protection)"
+| project Timestamp, DeviceId, DeviceName, ActionType, RegistryKey, RegistryValueName, RegistryValueData, InitiatingProcessFileName, InitiatingProcessCommandLine, ReportId
+| order by Timestamp desc
+
+
+// Query 12.11 [Tier 4]: Pre-ransomware staging and encryption chain
+// Classification: Hunting-Only
+// What it catches: Recovery or backup sabotage followed by a ransom note and mass file changes on one device.
+// MITRE ATT&CK: T1490, T1486, T1070.001
+// Tuning: Review the complete process lineage and confirm legitimate recovery operations.
+// ----------------------------------------------------------------------------
+let StartTime = ago(7d);
+let prep = DeviceProcessEvents
+    | where Timestamp >= StartTime
+    | where ProcessCommandLine matches regex @"(?i)(shadowcopy|vssadmin|wbadmin|recoveryenabled|reagentc|wevtutil|cipher\s+/w|sdelete)"
+    | project DeviceId, PrepTime = Timestamp, PrepProcess = FileName, PrepCommand = ProcessCommandLine, PrepReportId = ReportId;
+let notes = DeviceFileEvents
+    | where Timestamp >= StartTime
+    | where FileName matches regex @"(?i)(readme|decrypt|restore|ransom|recover|unlock|locked|encrypted)"
+    | project DeviceId, NoteTime = Timestamp, NoteName = FileName, NoteFolder = FolderPath, NoteReportId = ReportId;
+let activity = DeviceFileEvents
+    | where Timestamp >= StartTime
+    | where ActionType in~ ("FileModified", "FileRenamed")
+    | summarize ChangedFiles = dcount(FileName), EncryptionStart = min(Timestamp), EncryptionEnd = max(Timestamp) by DeviceId;
+prep
+| join kind=inner notes on DeviceId
+| where NoteTime >= PrepTime and NoteTime <= PrepTime + 2h
+| join kind=leftouter activity on DeviceId
+| where ChangedFiles >= 50 or isempty(ChangedFiles)
+| project DeviceId, PrepTime, PrepProcess, PrepCommand, NoteTime, NoteName, NoteFolder, ChangedFiles, EncryptionStart, EncryptionEnd, PrepReportId, NoteReportId
+| order by NoteTime desc
+
+
+// Query 12.12 [Tier 2]: Recovery file and backup directory deletion
+// Classification: CustomDetection-Ready
+// What it catches: Deletion of backup, recovery, shadow copy, or system state files.
+// MITRE ATT&CK: T1490, T1485
+// Tuning: Backup retention tools legitimately delete old backup files; baseline their accounts.
+// ----------------------------------------------------------------------------
+DeviceFileEvents
+| where Timestamp >= ago(7d)
+| where ActionType == "FileDeleted"
+| where FolderPath contains @"\Backup" or FolderPath contains @"\WindowsImageBackup" or FolderPath contains @"\Windows\System32\config\RegBack" or FolderPath contains @"\System Volume Information" or FolderPath contains @"\Recovery"
+| project Timestamp, DeviceId, DeviceName, FileName, FolderPath, SHA1, SHA256, InitiatingProcessFileName, InitiatingProcessCommandLine, InitiatingProcessAccountName, ReportId
+| order by Timestamp desc
